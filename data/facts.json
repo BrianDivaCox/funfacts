@@ -4176,5 +4176,88 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-TWd6ZUFfVGRvYWI4d0VlXw"
+  },
+  {
+    "id": "FACT-1795423819822",
+    "date": "2026-11-23T08:50:19.822Z",
+    "factText": "🌪️ Tornadoes can actually make it rain frogs or fish! High winds scoop up creatures from ponds and drop them from the sky. 🐸🌧️ #funfact",
+    "category": "Meteorology",
+    "keywords": [
+      "tornado",
+      "weather",
+      "rain"
+    ],
+    "similarityScore": 0.374,
+    "status": "Posted",
+    "keepNoteId": "GTASK-VmVRcWtrWk5ibllmSUxJZA",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1795510203114",
+    "date": "2026-11-24T08:50:03.114Z",
+    "factText": "During WWII, Navajo Code Talkers created a code based on their unwritten native language that was never once cracked! 📻🗝️ #funfact",
+    "category": "Cryptography",
+    "keywords": [
+      "wwii",
+      "navajo",
+      "code",
+      "talker",
+      "creat",
+      "based",
+      "unwritten",
+      "native",
+      "language",
+      "never",
+      "crack"
+    ],
+    "similarityScore": 0.347,
+    "status": "Posted",
+    "keepNoteId": "GTASK-SzI0TTBNWVlDVHZkTllQVw",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1795596640635",
+    "date": "2026-11-25T08:50:40.635Z",
+    "factText": "During WWII, secret agents used invisible ink made of aspirin to write secret messages! 🕵️‍♂️💊 Simply wetting the paper revealed the hidden text. ✨ #funfact",
+    "category": "Cryptography",
+    "keywords": [
+      "WWII",
+      "invisible ink",
+      "secret agents"
+    ],
+    "similarityScore": 0.357,
+    "status": "Posted",
+    "keepNoteId": "GTASK-WE9IX085dkFwM0tOMG5ldA",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1795769415414",
+    "date": "2026-11-27T08:50:15.414Z",
+    "factText": "🐫 Ancient Silk Road traders used Bactrian camels because their thick double-coats handled freezing mountain passes and blazing deserts easily! 🏜️ #funfact",
+    "category": "Silk Road & Trade History",
+    "keywords": [
+      "Silk Road",
+      "camels",
+      "trade"
+    ],
+    "similarityScore": 0.37,
+    "status": "Posted",
+    "keepNoteId": "GTASK-OW5SVS1uVm50UkdVNzFjZw",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1795882008094",
+    "date": "2026-11-28T16:06:48.094Z",
+    "factText": "The fierce Viking god Odin had two ravens named Thought and Memory who flew across the world daily to bring him all the news! 🐦‍⬛👀 #funfact",
+    "category": "Viking Age & Norse Myths",
+    "keywords": [
+      "Odin",
+      "ravens",
+      "Norse mythology"
+    ],
+    "similarityScore": 0.338,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-U2VDOWJBT2Y1SDFIdk92Qw"
   }
 ]
