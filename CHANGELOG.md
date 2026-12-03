@@ -2,6 +2,12 @@
 
 All notable changes to the Fun Fact Tracker project will be documented in this file.
 
+## [5.9.3] - 2026-12-03
+
+### Fixed & Enhanced
+- Passed full fact archive to Gemini to prevent duplicate facts.
+- Removed retired gemini-2.5-flash-lite and increased retries to five.
+
 ## [5.9.2] - 2026-12-03
 
 ### Fixed & Enhanced

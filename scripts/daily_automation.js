@@ -54,7 +54,6 @@ const MODELS_TO_TRY = [
   "gemini-3.8-flash",
   "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest"
 ];
 
@@ -336,9 +335,9 @@ async function runAutomation() {
     throw new Error("GEMINI_API_KEY environment variable is missing. Please add your GEMINI_API_KEY to GitHub Repository Secrets.");
   }
 
-  // Sample recent facts to give Gemini prompt context
+  // Pass full existing facts list so Gemini avoids all previously recorded subjects
   const recentFactsSample = existingFacts.length > 0
-    ? existingFacts.slice(-20).map(f => `- [${f.category}] ${f.factText}`).join("\n")
+    ? existingFacts.map(f => `- ${f.factText}`).join("\n")
     : "";
 
   let uniqueFact = null;
@@ -349,9 +348,9 @@ async function runAutomation() {
     console.log(`🤖 Attempting generation with model: ${modelName}...`);
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
 
-    for (let retry = 1; retry <= 3; retry++) {
+    for (let retry = 1; retry <= 5; retry++) {
       const randomTopic = TOPIC_AREAS[Math.floor(Math.random() * TOPIC_AREAS.length)];
-      console.log(`  🎯 Retry ${retry}/3 — Selected topic: "${randomTopic}"`);
+      console.log(`  🎯 Retry ${retry}/5 — Selected topic: "${randomTopic}"`);
 
       const systemPrompt = `You are a world-class fun fact and trivia curator.
 Your task is to generate 1 daily fun fact formatted for social media and Google Keep.
@@ -360,8 +359,8 @@ CRITICAL CONSTRAINTS:
 1. LENGTH: Must be strictly UNDER 180 CHARACTERS total.
 2. TONE & STYLE: Simple, easy, fun, engaging, and uses 1-2 vibrant emojis.
 3. HASHTAG: Must end with #funfact
-4. TOPIC DIRECTION: Focus specifically on: ${randomTopic}
-5. DUPLICATE PREVENTION: Ensure fresh topic unlike:
+4. TOPIC DIRECTION: Focus specifically on an obscure, lesser-known fact in: ${randomTopic}
+5. DUPLICATE PREVENTION: Do NOT repeat ANY subject, animal, civilization, or fact from this existing list:
 ${recentFactsSample || "(No previous facts recorded)"}
 
 Provide your response in raw JSON format (no markdown codeblock wrapper) matching this schema:
@@ -446,7 +445,8 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
               console.log(`  ✨ UNIQUE FACT GENERATED: "${uniqueFact.factText}"`);
               break;
             } else {
-              console.log(`  ⚠️ Duplicate detected (score ${dupCheck.similarityScore}). Retrying...`);
+              const matchedText = dupCheck.highestMatch ? dupCheck.highestMatch.factText : "";
+              console.log(`  ⚠️ Duplicate detected (score ${dupCheck.similarityScore}) | Generated: "${parsed.factText}" | Matched: "${matchedText}"`);
             }
           }
         } else {
