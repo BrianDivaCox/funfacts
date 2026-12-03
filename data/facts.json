@@ -4304,5 +4304,35 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-Mm80MVFEOW1Id2oxNDkxSg"
+  },
+  {
+    "id": "FACT-1796201520781",
+    "date": "2026-12-02T08:52:00.781Z",
+    "factText": "🌪️ Tornado winds can spin faster than the top speed of a Formula 1 race car! 🏎️💨 #funfact",
+    "category": "Meteorology & Extreme Weather",
+    "keywords": [
+      "tornado",
+      "wind",
+      "weather"
+    ],
+    "similarityScore": 0.381,
+    "status": "Posted",
+    "keepNoteId": "GTASK-UWFoZ19TbEpwbURFd3pVMQ",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1796335135159",
+    "date": "2026-12-03T21:58:55.160Z",
+    "factText": "The word 'oxymoron' is itself an oxymoron! 🗣️ It combines Greek roots meaning 'sharp' and 'dull.' 🧠✨ #funfact",
+    "category": "Linguistics & Word Origins",
+    "keywords": [
+      "oxymoron",
+      "word origin",
+      "linguistics"
+    ],
+    "similarityScore": 0.36,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-emNSbDRiajFKUmVwd0xmZA"
   }
 ]
