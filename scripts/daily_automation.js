@@ -52,8 +52,9 @@ const TOPIC_AREAS = [
 
 const MODELS_TO_TRY = [
   "gemini-3.8-flash",
-  "gemini-3.5-flash",
+  "gemini-3.6-flash",
   "gemini-3.5-flash-lite",
+  "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest"
 ];
 
@@ -342,6 +343,7 @@ async function runAutomation() {
 
   let uniqueFact = null;
   let lastErrorDetail = "";
+  const attemptErrors = [];
 
   for (const modelName of MODELS_TO_TRY) {
     console.log(`🤖 Attempting generation with model: ${modelName}...`);
@@ -381,7 +383,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
 
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 15000); // 15-second timeout per call
+        const timeoutId = setTimeout(() => controller.abort(), 30000); // 30-second timeout per call
 
         const response = await fetch(apiUrl, {
           method: "POST",
@@ -447,21 +449,40 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
               console.log(`  ⚠️ Duplicate detected (score ${dupCheck.similarityScore}). Retrying...`);
             }
           }
-        } else if (status === 503) {
-          lastErrorDetail = `HTTP 503: Model ${modelName} experiencing high demand`;
-          console.log(`  ❌ ${modelName} returned 503 (high demand). Advancing immediately to next fallback model...`);
-          break; // Stop retrying the overloaded model and advance immediately to fallback model!
         } else {
-          lastErrorDetail = `HTTP ${status}: ${resText.substring(0, 150)}`;
-          console.log(`  ❌ ${modelName} returned ${status}`);
-          if (status === 429) {
-            await new Promise(res => setTimeout(res, 2000));
+          let errMsg = resText.substring(0, 200);
+          try {
+            const errJson = JSON.parse(resText);
+            if (errJson && errJson.error && errJson.error.message) {
+              errMsg = errJson.error.message;
+            }
+          } catch (_) {}
+
+          const detail = `[${modelName} retry ${retry}/3] HTTP ${status}: ${errMsg}`;
+          lastErrorDetail = detail;
+          attemptErrors.push(detail);
+
+          if (status === 503) {
+            console.log(`  ❌ ${detail} (high demand). Advancing immediately to next fallback model...`);
+            break;
+          } else if (status === 429) {
+            const retryAfterSec = parseInt(response.headers.get("retry-after") || "0", 10);
+            const backoffMs = retryAfterSec > 0
+              ? Math.min(retryAfterSec * 1000, 15000)
+              : Math.min(3000 * Math.pow(2, retry - 1), 15000);
+            console.log(`  ⏳ ${detail} (rate limited). Backing off ${(backoffMs / 1000).toFixed(1)}s before retry...`);
+            await new Promise(res => setTimeout(res, backoffMs));
           } else {
-            break; // Move to next model for hard errors
+            console.log(`  ❌ ${detail}`);
+            break; // Move to next model for hard errors (400/401/403/404)
           }
         }
       } catch (err) {
-        console.log(`  ❌ Fetch error on ${modelName}: ${err.name === 'AbortError' ? 'Request timed out after 15s' : err.message}`);
+        const errMsg = err.name === 'AbortError' ? 'Request timed out after 30s' : err.message;
+        const detail = `[${modelName} retry ${retry}/3] Fetch error: ${errMsg}`;
+        lastErrorDetail = detail;
+        attemptErrors.push(detail);
+        console.log(`  ❌ ${detail}`);
         if (err.name === 'AbortError') {
           break; // Advance to next model on timeout
         }
@@ -472,7 +493,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
   }
 
   if (!uniqueFact) {
-    throw new Error(`Failed to generate non-duplicate fact. Last detail: ${lastErrorDetail}`);
+    throw new Error(`Failed to generate non-duplicate fact. Last detail: ${lastErrorDetail} | All errors: ${attemptErrors.join(" | ")}`);
   }
 
   // Step 3: Save to Web App (Appends to Google Sheet & syncs Google Tasks/Keep)

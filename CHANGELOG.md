@@ -2,6 +2,13 @@
 
 All notable changes to the Fun Fact Tracker project will be documented in this file.
 
+## [5.9.2] - 2026-12-03
+
+### Fixed & Enhanced
+- Updated Gemini fallback models for nightly automation.
+- Increased API timeout to 30 seconds with 429 backoff.
+- Added detailed per-model error logging for failed runs.
+
 ## [5.9.1] - 2026-10-18
 
 ### Fixed & Enhanced
