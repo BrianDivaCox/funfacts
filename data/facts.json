@@ -4334,5 +4334,28 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-emNSbDRiajFKUmVwd0xmZA"
+  },
+  {
+    "id": "FACT-1796399429752",
+    "date": "2026-12-04T15:50:29.752Z",
+    "factText": "⚡️ Red sprites are giant jellyfish-shaped lightning flashes that burst 50 miles UP into space above severe thunderstorms! 🌌 #funfact",
+    "category": "Meteorology",
+    "keywords": [
+      "red",
+      "sprit",
+      "giant",
+      "jellyfishshap",
+      "lightn",
+      "flash",
+      "burst",
+      "mil",
+      "space",
+      "severe",
+      "thunderstorm"
+    ],
+    "similarityScore": 0.339,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-UC05X1JvcDRERjhfU3lOcQ"
   }
 ]
