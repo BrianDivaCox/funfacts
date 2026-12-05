@@ -4357,5 +4357,36 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-UC05X1JvcDRERjhfU3lOcQ"
+  },
+  {
+    "id": "FACT-1796460687104",
+    "date": "2026-12-05T08:51:27.104Z",
+    "factText": "👃 Humans can smell rain better than sharks can detect blood in water! We're crazy sensitive to the earthy compound geosmin. 🌧️ #funfact",
+    "category": "Human Senses",
+    "keywords": [
+      "smell",
+      "petrichor",
+      "geosmin",
+      "perception"
+    ],
+    "similarityScore": 0.351,
+    "status": "Posted",
+    "keepNoteId": "GTASK-WmluN2plQ3REdUd6MmhjSQ",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1796487491294",
+    "date": "2026-12-05T16:18:11.294Z",
+    "factText": "Ancient Roman gladiators were actually professional athletes who endorsed products and rarely fought to the death! 🏛️⚔️ #funfact",
+    "category": "Ancient History",
+    "keywords": [
+      "Ancient Rome",
+      "Gladiators",
+      "History"
+    ],
+    "similarityScore": 0.372,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-N3lyUmk5TmpuU0NnYWdWcQ"
   }
 ]
