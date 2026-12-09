@@ -4448,5 +4448,56 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-cWRsVzNCdjZxTEdUY19UVQ"
+  },
+  {
+    "id": "FACT-1796806421438",
+    "date": "2026-12-09T08:53:41.438Z",
+    "factText": "Filmmakers originally moved to Hollywood to escape Thomas Edison, who owned camera patents and would sue anyone making indie films! 🎥🏃 #funfact",
+    "category": "Film",
+    "keywords": [
+      "filmmaker",
+      "original",
+      "moved",
+      "hollywood",
+      "escape",
+      "thoma",
+      "edison",
+      "who",
+      "owned",
+      "camera",
+      "patent",
+      "would",
+      "sue",
+      "anyone",
+      "indie",
+      "film"
+    ],
+    "similarityScore": 0.35,
+    "status": "Posted",
+    "keepNoteId": "GTASK-ODQ4Y3BJTDN4T0pELVBuSw",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1796854686423",
+    "date": "2026-12-09T22:18:06.423Z",
+    "factText": "🐛 The ancient creature Hallucigenia was so bizarre that scientists spent 20 years studying its fossils upside down and backwards! 🙃 #funfact",
+    "category": "Paleontology",
+    "keywords": [
+      "ancient",
+      "creature",
+      "hallucigenia",
+      "bizarre",
+      "scientist",
+      "spent",
+      "year",
+      "study",
+      "fossil",
+      "upside",
+      "backward"
+    ],
+    "similarityScore": 0.396,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-Y0pOSUlpTE5ZcGx5MDllSQ"
   }
 ]
