@@ -4515,5 +4515,36 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-RVNJb1pySFVIeERoS3k2cQ"
+  },
+  {
+    "id": "FACT-1796979002694",
+    "date": "2026-12-11T08:50:02.694Z",
+    "factText": "🎻 The wood for the finest violins in the world, like Stradivaris, came from trees grown during a tiny 'Little Ice Age' that made the wood unusually dense! 🌲🎶 #funfact",
+    "category": "Music Theory & Instrument Origins",
+    "keywords": [
+      "violin",
+      "Stradivarius",
+      "wood"
+    ],
+    "similarityScore": 0.361,
+    "status": "Posted",
+    "keepNoteId": "GTASK-VnB1bERoQXhZWldRaVVtNw",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1797035014331",
+    "date": "2026-12-12T00:23:34.331Z",
+    "factText": "King Tut was buried with a dagger made from a meteorite—meaning his royal blade literally came from outer space! 🗡️✨ #funfact",
+    "category": "Ancient History",
+    "keywords": [
+      "King Tut",
+      "ancient Egypt",
+      "meteorite",
+      "pharaohs"
+    ],
+    "similarityScore": 0.347,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-MHlfSkNTWU1mVW9XYkcyUQ"
   }
 ]
