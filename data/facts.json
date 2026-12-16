@@ -4611,5 +4611,53 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-MDc0bkZnUzZ5XzVQYUF6Mg"
+  },
+  {
+    "id": "FACT-1797324959696",
+    "date": "2026-12-15T08:55:59.696Z",
+    "factText": "💈 Medieval barbers weren't just for haircuts—they were surgeons too! The red and white stripes on barber poles represent blood and bandages. ✂️ #funfact",
+    "category": "Medicine",
+    "keywords": [
+      "medieval",
+      "barber",
+      "werent",
+      "haircutsthey",
+      "surgeon",
+      "red",
+      "white",
+      "strip",
+      "barb",
+      "pol",
+      "represent",
+      "blood",
+      "bandag"
+    ],
+    "similarityScore": 0.366,
+    "status": "Posted",
+    "keepNoteId": "GTASK-ZWVPSS1XMW9qaFg5NVhZYg",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1797389714189",
+    "date": "2026-12-16T02:55:14.189Z",
+    "factText": "In 1898, pharmaceutical giant Bayer marketed heroin as a safe, non-addictive cough medicine for children! 💊😮 #funfact",
+    "category": "Medicine",
+    "keywords": [
+      "1898",
+      "pharmaceutical",
+      "giant",
+      "bayer",
+      "market",
+      "heroin",
+      "safe",
+      "nonaddictive",
+      "cough",
+      "medicine",
+      "children"
+    ],
+    "similarityScore": 0.341,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-ZHVYdWhUd1FkRXZoUGxQdw"
   }
 ]
