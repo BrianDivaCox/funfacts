@@ -4720,5 +4720,35 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-M25xSWJ4V291ZTJ1TlRfdQ"
+  },
+  {
+    "id": "FACT-1797756804435",
+    "date": "2026-12-20T08:53:24.435Z",
+    "factText": "🌋 Did you know diamonds can rain down inside ice giant planets like Neptune and Uranus? Talk about a heavy downpour! 💎✨ #funfact",
+    "category": "Geological Wonders",
+    "keywords": [
+      "diamonds",
+      "planets",
+      "neptune"
+    ],
+    "similarityScore": 0.38,
+    "status": "Posted",
+    "keepNoteId": "GTASK-SHVWbzYyTWFWYnV4TXdiVw",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1797772332068",
+    "date": "2026-12-20T13:12:12.068Z",
+    "factText": "Mars has giant dust devils that can tower over 4 miles high into the thin Martian sky! 🌪️🔴 #funfact",
+    "category": "Mars & Planetary Exploration",
+    "keywords": [
+      "Mars",
+      "dust devils",
+      "planetary exploration"
+    ],
+    "similarityScore": 0.409,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-MkdJUU5iNDZRbzNvbVVrUA"
   }
 ]
