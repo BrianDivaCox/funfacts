@@ -4765,5 +4765,36 @@
     "status": "Posted",
     "source": "GitHub Actions Midnight Automation",
     "keepNoteId": "GTASK-QUIyWVU2OHBkQXJJSi03aQ"
+  },
+  {
+    "id": "FACT-1797929463981",
+    "date": "2026-12-22T08:51:03.981Z",
+    "factText": "🌋 Did you know Hawaii's Kilauea volcano produces glowing green sand made of tiny olivine crystals? 💎✨ #funfact",
+    "category": "Volcanology & Geological Wonders",
+    "keywords": [
+      "volcano",
+      "Hawaii",
+      "green sand",
+      "olivine"
+    ],
+    "similarityScore": 0.373,
+    "status": "Posted",
+    "keepNoteId": "GTASK-amxyUVpjbzFwM0I1TllIbQ",
+    "source": "Midnight Automated Trigger"
+  },
+  {
+    "id": "FACT-1797951279470",
+    "date": "2026-12-22T14:54:39.470Z",
+    "factText": "Silent film star Harold Lloyd did his own death-defying stunts, despite losing two fingers in a prop bomb accident! 🎬💥 #funfact",
+    "category": "Film",
+    "keywords": [
+      "silent movies",
+      "Harold Lloyd",
+      "film history"
+    ],
+    "similarityScore": 0.329,
+    "status": "Posted",
+    "source": "GitHub Actions Midnight Automation",
+    "keepNoteId": "GTASK-am5JYVdqTUttY2FCVVA0RA"
   }
 ]
