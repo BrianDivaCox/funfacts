@@ -1,10 +1,10 @@
 /**
  * FactVault AI - Frontend Logic & Duplicate Prevention Engine
- * Version: 6.0.0
+ * Version: 6.0.1
  */
 
-const APP_VERSION = "6.0.0";
-const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyJ98UqhbIkbsVjvoLqiqxKNgrWMj5jfHYxv8gWbBnt0JaLClB7iELXfFjK4TsT9ac/exec";
+const APP_VERSION = "6.0.1";
+const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbx-ScHQpiyp32-UO1zA3IggKjWP4UmZXn8A4Jch9UnSwLqrmHvj_81eDMQRkVc-mHQ/exec";
 const VERSION_RELOAD_GUARD_KEY = "factvault_last_reload_ts";
 const VERSION_RELOAD_COOLDOWN_MS = 60 * 1000;
 

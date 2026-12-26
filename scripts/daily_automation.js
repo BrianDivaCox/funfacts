@@ -1,6 +1,6 @@
 /**
  * Daily Fun Fact Automation Script — Node.js / GitHub Actions Edition
- * Version: 6.0.0
+ * Version: 6.0.1
  * 
  * Runs nightly at midnight via GitHub Actions to generate a daily fun fact.
  * Completely eliminates Google Apps Script UrlFetch rate limits!
@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyJ98UqhbIkbsVjvoLqiqxKNgrWMj5jfHYxv8gWbBnt0JaLClB7iELXfFjK4TsT9ac/exec";
+const DEFAULT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbx-ScHQpiyp32-UO1zA3IggKjWP4UmZXn8A4Jch9UnSwLqrmHvj_81eDMQRkVc-mHQ/exec";
 
 const TOPIC_AREAS = [
   "Deep Ocean Biology & Bioluminescence",

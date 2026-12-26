@@ -2,6 +2,14 @@
 
 All notable changes to the Fun Fact Tracker project will be documented in this file.
 
+## [v6.0.1] - 2026-12-26
+
+### Security
+- Enforced fail-closed OAuth audience check on admin tokens.
+- Added spreadsheet formula escaping for saved facts and duplicates.
+- Synced automation workflow to hardened Apps Script deployment @49.
+- Archived legacy unauthenticated Apps Script deployment.
+
 ## [v6.0.0] - 2026-12-26
 
 ### Security & Stability

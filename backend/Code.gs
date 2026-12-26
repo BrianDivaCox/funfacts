@@ -276,7 +276,7 @@ function recordDuplicateOccurrence(factText, category, source) {
     const newCount = currentCount + 1;
     dupSheet.getRange(matchRow, 8).setValue(newCount);
     dupSheet.getRange(matchRow, 2).setValue(new Date().toISOString());
-    if (source) dupSheet.getRange(matchRow, 9).setValue(source);
+    if (source) dupSheet.getRange(matchRow, 9).setValue(sanitizeSheetCell_(source));
     SpreadsheetApp.flush();
     return { success: true, action: "incremented", row: matchRow, repeatCount: newCount };
   } else {
@@ -284,13 +284,13 @@ function recordDuplicateOccurrence(factText, category, source) {
     const newRow = [
       newId,
       new Date().toISOString(),
-      factText,
-      category || "General",
+      sanitizeSheetCell_(factText),
+      sanitizeSheetCell_(category || "General"),
       newId,
-      factText,
+      sanitizeSheetCell_(factText),
       1.0,
       1,
-      source || "Duplicate Engine"
+      sanitizeSheetCell_(source || "Duplicate Engine")
     ];
     dupSheet.appendRow(newRow);
     SpreadsheetApp.flush();
@@ -1820,13 +1820,13 @@ function saveFactToSheet(factObj) {
   sheet.appendRow([
     id,
     dateStr,
-    factObj.factText,
-    factObj.category || "General",
-    keywordsStr,
+    sanitizeSheetCell_(factObj.factText),
+    sanitizeSheetCell_(factObj.category || "General"),
+    sanitizeSheetCell_(keywordsStr),
     similarityScore,
     finalStatus,
     keepNoteId,
-    factObj.source || "Gemini"
+    sanitizeSheetCell_(factObj.source || "Gemini")
   ]);
 
   formatSheetArtistically();
@@ -2231,6 +2231,15 @@ function constantTimeEqual_(a, b) {
   return diff === 0;
 }
 
+function sanitizeSheetCell_(val) {
+  if (val === null || val === undefined) return "";
+  const str = String(val);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    return "'" + str;
+  }
+  return str;
+}
+
 /**
  * Fail-Closed Admin Authentication Gate for Mutating Endpoints
  * Verifies EITHER:
@@ -2255,7 +2264,7 @@ function requireAdmin_(e, body) {
         const emailVerified = info.email_verified === true || String(info.email_verified).toLowerCase() === "true";
         const expMs = Number(info.exp || 0) * 1000;
         const expectedAud = String(scriptProps.getProperty("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
-        const audValid = !expectedAud || String(info.aud || "").trim() === expectedAud;
+        const audValid = Boolean(expectedAud) && String(info.aud || "").trim() === expectedAud;
         const emailAllowed = ALLOWED_ADMIN_EMAILS.some(allowed => allowed.toLowerCase() === email);
 
         if (emailVerified && emailAllowed && expMs > Date.now() && audValid) {
