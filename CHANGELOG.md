@@ -2,6 +2,24 @@
 
 All notable changes to the Fun Fact Tracker project will be documented in this file.
 
+## [v6.0.0] - 2026-12-26
+
+### Security & Stability
+- Removed hardcoded Firebase secret from daily automation script.
+- Replaced admin login bypass with verified Google sign-in.
+- Protected all mutating Apps Script endpoints with admin auth.
+- Sanitized GitHub Pages deploy to publish public files only.
+- Escaped all HTML sinks to eliminate DOM XSS vulnerabilities.
+- Added version watcher for automatic stale tab reloads.
+
+### UI & Features
+- Redesigned dashboard with Today's Fact hero spotlight card.
+- Added compact mobile 2x2 KPI grid and wrapped navigation tabs.
+- Paginated fact log at twenty-four cards per page.
+- Added dynamic category chips and dark modal dialogs.
+- Computed real uniqueness percentage and daily posting streak.
+- Updated Gemini models and switched copy to Google Tasks.
+
 ## [5.9.3] - 2026-12-03
 
 ### Fixed & Enhanced

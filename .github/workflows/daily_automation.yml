@@ -40,6 +40,8 @@ jobs:
       - name: Run Daily Fun Fact Automation
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ADMIN_API_SECRET: ${{ secrets.ADMIN_API_SECRET }}
+          FIREBASE_AUTH_TOKEN: ${{ secrets.FIREBASE_AUTH_TOKEN }}
           WEB_APP_URL: "https://script.google.com/macros/s/AKfycbw-Lc7XbpxcslSgdAKCQS0IMZiQWm_nOs1Pk3qtwF34slW86hDTioR74mUzA1mDl7o/exec"
         run: node scripts/daily_automation.js
 

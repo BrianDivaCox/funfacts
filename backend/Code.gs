@@ -1,18 +1,26 @@
 /**
  * Fun Fact Tracker & Duplicate Prevention System Backend
- * Version: 1.0.0
+ * Version: 6.0.0
  * 
  * Google Apps Script backend providing:
  * 1. Google Sheets persistence ("Fact Log")
  * 2. Multi-tier Duplicate Prevention Engine (Exact, Levenshtein distance, Jaccard Keyword Overlap)
  * 3. Gemini API Integration for novel fact generation
- * 4. Google Keep Syncing / Note creation
- * 5. Web App REST endpoints (doGet/doPost) for Web Dashboard UI
+ * 4. Google Tasks Syncing / Task creation
+ * 5. Hardened Web App REST endpoints (read-only doGet, admin-authenticated doPost)
  */
 
 const SHEET_NAME = "Fact Log";
 const DUPLICATES_SHEET = "Duplicates Archive";
 const SETTINGS_SHEET = "Settings";
+const ALLOWED_ADMIN_EMAILS = ["briandivacox@gmail.com"];
+const ALLOWED_SETTING_KEYS = [
+  "GEMINI_API_KEY",
+  "AUTO_KEEP_SYNC",
+  "AUTO_TASKS_SYNC",
+  "STRICTNESS_THRESHOLD",
+  "GOOGLE_OAUTH_CLIENT_ID"
+];
 
 /**
  * Custom Menu when opening Google Sheet
@@ -40,15 +48,6 @@ function onOpen() {
     .addSubMenu(tasksMenu)
     .addSubMenu(toolsMenu)
     .addToUi();
-}
-
-function trackCentralAccountQuota(projectName) {
-  try {
-    var today = Utilities.formatDate(new Date(), "America/Los_Angeles", "yyyy-MM-dd");
-    var url = "https://livecounters-8eaa8-default-rtdb.firebaseio.com/accountQuota/" + today + ".json";
-    var payload = JSON.stringify({ project: projectName || "FunFact Tracker", timestamp: new Date().getTime() });
-    UrlFetchApp.fetch(url, { method: "post", payload: payload, muteHttpExceptions: true });
-  } catch(e) {}
 }
 
 /**
@@ -1184,9 +1183,9 @@ function generateUniqueFactWithGemini(providedApiKey) {
   ];
 
   const modelsToTry = [
-    "gemini-3.8-flash",          // Primary: latest flagship flash model
-    "gemini-3.5-flash",          // Fallback 1: stable high-performance flash
-    "gemini-3.5-flash-lite",     // Fallback 2: fast, low-cost flash
+    "gemini-2.5-flash",          // Primary: stable fast flash model
+    "gemini-2.5-pro",            // Fallback 1: high-capability pro model
+    "gemini-2.5-flash-lite",     // Fallback 2: low-latency flash-lite model
     "gemini-flash-lite-latest"   // Fallback 3: evergreen reliable flash-lite model
   ];
 
@@ -1211,7 +1210,7 @@ function generateUniqueFactWithGemini(providedApiKey) {
       const randomTopic = topicAreas[Math.floor(Math.random() * topicAreas.length)];
       
       const systemPrompt = `You are a world-class fun fact and trivia curator.
-Your task is to generate 1 daily fun fact formatted for social media and Google Keep.
+Your task is to generate 1 daily fun fact formatted for social media and Google Tasks.
 
 CRITICAL CONSTRAINTS:
 1. LENGTH: Must be strictly UNDER 180 CHARACTERS total.
@@ -1246,8 +1245,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
           method: "post",
           contentType: "application/json",
           payload: JSON.stringify(payload),
-          muteHttpExceptions: true,
-          deadline: 30  // 30-second timeout per request — prevents hanging
+          muteHttpExceptions: true
         });
       } catch (fetchErr) {
         const errMsg = fetchErr.message || "";
@@ -2218,33 +2216,144 @@ function setupMidnightTrigger() {
 }
 
 /**
- * Web App REST Endpoint (GET)
+ * Constant-time string equality check to prevent timing attacks
+ */
+function constantTimeEqual_(a, b) {
+  const strA = String(a || "");
+  const strB = String(b || "");
+  if (!strA || !strB || strA.length !== strB.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < strA.length; i++) {
+    diff |= strA.charCodeAt(i) ^ strB.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Fail-Closed Admin Authentication Gate for Mutating Endpoints
+ * Verifies EITHER:
+ *   1. A valid Google OAuth ID Token (via oauth2.googleapis.com/tokeninfo matching
+ *      email_verified=true, allowlisted admin email, unexpired exp, and configured aud)
+ *   2. A matching ADMIN_API_SECRET stored in Script Properties (min 16 chars)
+ */
+function requireAdmin_(e, body) {
+  const payload = body && typeof body === "object" ? body : {};
+  const params = (e && e.parameter) ? e.parameter : {};
+  const scriptProps = PropertiesService.getScriptProperties();
+
+  // Path 1: Verify Google OAuth ID Token
+  const idToken = String(payload.idToken || payload.credential || params.idToken || "").trim();
+  if (idToken) {
+    try {
+      const verifyUrl = "https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(idToken);
+      const res = UrlFetchApp.fetch(verifyUrl, { muteHttpExceptions: true });
+      if (res.getResponseCode() === 200) {
+        const info = JSON.parse(res.getContentText() || "{}");
+        const email = String(info.email || "").trim().toLowerCase();
+        const emailVerified = info.email_verified === true || String(info.email_verified).toLowerCase() === "true";
+        const expMs = Number(info.exp || 0) * 1000;
+        const expectedAud = String(scriptProps.getProperty("GOOGLE_OAUTH_CLIENT_ID") || "").trim();
+        const audValid = !expectedAud || String(info.aud || "").trim() === expectedAud;
+        const emailAllowed = ALLOWED_ADMIN_EMAILS.some(allowed => allowed.toLowerCase() === email);
+
+        if (emailVerified && emailAllowed && expMs > Date.now() && audValid) {
+          return { authorized: true, method: "google_id_token", email: email };
+        }
+      }
+    } catch (tokenErr) {
+      Logger.log("Google ID token verification error: " + tokenErr.message);
+    }
+    return {
+      authorized: false,
+      error: "Unauthorized: Google ID token verification failed."
+    };
+  }
+
+  // Path 2: Verify Script Property ADMIN_API_SECRET (fail-closed if unset)
+  const expectedSecret = String(scriptProps.getProperty("ADMIN_API_SECRET") || "").trim();
+  const providedSecret = String(payload.adminSecret || payload.apiSecret || "").trim();
+  if (expectedSecret.length >= 16 && providedSecret && constantTimeEqual_(providedSecret, expectedSecret)) {
+    return { authorized: true, method: "admin_secret", email: ALLOWED_ADMIN_EMAILS[0] };
+  }
+
+  return {
+    authorized: false,
+    error: "Unauthorized: valid Google Admin ID token or ADMIN_API_SECRET required."
+  };
+}
+
+/**
+ * Helper to compute the newest valid ISO date across active (non-duplicate) facts
+ */
+function getNewestFactDate_(facts) {
+  if (!Array.isArray(facts) || facts.length === 0) return null;
+  const activeFacts = facts.filter(f => {
+    const st = String(f.status || "").toLowerCase();
+    return st.indexOf("duplicate") === -1 && st !== "archived";
+  });
+  const pool = activeFacts.length > 0 ? activeFacts : facts;
+  let maxTime = -1;
+  let newestDate = null;
+  for (let i = 0; i < pool.length; i++) {
+    const raw = pool[i] && pool[i].date;
+    if (!raw) continue;
+    const t = new Date(raw).getTime();
+    if (!isNaN(t) && t > maxTime) {
+      maxTime = t;
+      newestDate = new Date(t).toISOString();
+    }
+  }
+  return newestDate;
+}
+
+/**
+ * Web App REST Endpoint (GET — STRICTLY READ-ONLY)
  */
 function doGet(e) {
   let responseData = {};
 
   try {
     const action = (e && e.parameter && e.parameter.action) ? e.parameter.action : "getFacts";
+    const mutatingGetActions = [
+      "createTask", "addGoogleTask", "runDailyAutomation",
+      "consolidateArchive", "consolidateDuplicatesArchive",
+      "regroupArchive", "regroupDuplicatesArchive",
+      "saveSetting", "addFact", "archiveFact", "deleteTask", "setupTrigger"
+    ];
 
-    if (action === "createTask" || action === "addGoogleTask") {
-      const title = e.parameter.title || "New Task";
-      const notes = e.parameter.notes || "";
-      const listName = e.parameter.listName || e.parameter.listTitle || "My Tasks";
-      responseData = addGeneralGoogleTask(title, notes, listName);
+    if (mutatingGetActions.indexOf(action) !== -1) {
+      responseData = {
+        success: false,
+        status: 405,
+        error: "Method Not Allowed: mutating action '" + action + "' requires authenticated POST."
+      };
     } else if (action === "getFacts") {
       responseData = { success: true, facts: getAllFacts() };
     } else if (action === "getStats") {
       const facts = getAllFacts();
+      const activeFacts = facts.filter(f => {
+        const st = String(f.status || "").toLowerCase();
+        return st.indexOf("duplicate") === -1 && st !== "archived";
+      });
       const categories = {};
       facts.forEach(f => {
-        categories[f.category] = (categories[f.category] || 0) + 1;
+        const cat = f.category || "General";
+        categories[cat] = (categories[cat] || 0) + 1;
       });
+      const uniquenessRate = facts.length > 0
+        ? parseFloat(((activeFacts.length / facts.length) * 100).toFixed(1))
+        : 100;
       responseData = {
         success: true,
         stats: {
           totalTracked: facts.length,
+          activeTracked: activeFacts.length,
+          duplicatesArchived: facts.length - activeFacts.length,
+          uniquenessRate: uniquenessRate,
           categories: categories,
-          lastUpdated: facts.length > 0 ? facts[facts.length - 1].date : null
+          lastUpdated: getNewestFactDate_(facts)
         }
       };
     } else if (action === "getSettings") {
@@ -2252,16 +2361,12 @@ function doGet(e) {
         success: true,
         settings: {
           hasApiKey: Boolean(getSetting("GEMINI_API_KEY")),
-          autoKeepSync: getSetting("AUTO_KEEP_SYNC") === "true",
+          autoTasksSync: getSetting("AUTO_TASKS_SYNC") === "true" || getSetting("AUTO_KEEP_SYNC") === "true",
           strictnessThreshold: parseFloat(getSetting("STRICTNESS_THRESHOLD")) || 0.65
         }
       };
-    } else if (action === "runDailyAutomation") {
-      responseData = dailyMidnightTrigger();
     } else if (action === "getArchive" || action === "getDuplicatesArchive") {
       responseData = { success: true, archive: getDuplicatesArchive() };
-    } else if (action === "consolidateArchive" || action === "consolidateDuplicatesArchive" || action === "regroupArchive" || action === "regroupDuplicatesArchive") {
-      responseData = consolidateDuplicatesArchive();
     } else {
       responseData = { success: false, error: "Unknown GET action: " + action };
     }
@@ -2274,7 +2379,7 @@ function doGet(e) {
 }
 
 /**
- * Web App REST Endpoint (POST)
+ * Web App REST Endpoint (POST — Mutating Actions Require Admin Auth)
  */
 function doPost(e) {
   let postData = {};
@@ -2292,55 +2397,74 @@ function doPost(e) {
   let responseData = {};
 
   try {
-    if (action === "createTask" || action === "addGoogleTask") {
-      const taskResult = addGeneralGoogleTask(postData.title, postData.notes, postData.listName || postData.listTitle || "My Tasks");
-      responseData = taskResult;
-    } else if (action === "checkDuplicate") {
+    // Public read-only POST endpoints
+    if (action === "checkDuplicate") {
       const result = checkDuplicate(postData.factText);
       responseData = { success: true, duplicateReport: result };
-    } else if (action === "recordDuplicate" || action === "recordDuplicateOccurrence") {
-      responseData = recordDuplicateOccurrence(postData.factText, postData.category, postData.source);
-    } else if (action === "addFact") {
-      const dupCheck = checkDuplicate(postData.factText);
-      if (dupCheck.isDuplicate && !postData.force) {
-        responseData = { 
-          success: false, 
-          isDuplicate: true, 
-          duplicateReport: dupCheck, 
-          error: "Fact flagged as duplicate. Pass force=true to override." 
-        };
-      } else {
-        const saved = saveFactToSheet({
-          factText: postData.factText,
-          category: postData.category || "General",
-          keywords: postData.keywords || extractKeywords(postData.factText),
-          status: dupCheck.isDuplicate ? "Duplicate (Flagged)" : (postData.status || "Queued"),
-          force: Boolean(postData.force),
-          source: postData.source || "Manual Entry"
-        });
-        responseData = { success: true, fact: saved };
-      }
-    } else if (action === "generateFact") {
-      const generated = generateUniqueFactWithGemini(postData.apiKey);
-      responseData = { success: true, fact: generated };
-    } else if (action === "runDailyAutomation") {
-      responseData = dailyMidnightTrigger();
-    } else if (action === "archiveFact") {
-      responseData = archiveSpecificFact(postData.id || postData.factId, postData.factText);
     } else if (action === "getArchive" || action === "getDuplicatesArchive") {
       responseData = { success: true, archive: getDuplicatesArchive() };
-    } else if (action === "consolidateArchive" || action === "consolidateDuplicatesArchive" || action === "regroupArchive" || action === "regroupDuplicatesArchive") {
-      responseData = consolidateDuplicatesArchive();
-    } else if (action === "deleteTask" || action === "deleteGoogleTask") {
-      responseData = deleteGoogleTaskById(postData.taskId);
-    } else if (action === "saveSetting") {
-      saveSetting(postData.key, postData.value);
-      responseData = { success: true, message: `Setting ${postData.key} saved.` };
-    } else if (action === "setupTrigger") {
-      const triggerRes = setupMidnightTrigger();
-      responseData = triggerRes;
+    } else if (action === "verifyAdmin") {
+      const auth = requireAdmin_(e, postData);
+      if (!auth.authorized) {
+        responseData = { success: false, status: 401, verified: false, error: auth.error };
+      } else {
+        responseData = { success: true, verified: true, email: auth.email, method: auth.method };
+      }
     } else {
-      responseData = { success: false, error: "Unknown POST action: " + action };
+      // ALL mutating / privileged actions enforce fail-closed admin verification
+      const auth = requireAdmin_(e, postData);
+      if (!auth.authorized) {
+        responseData = { success: false, status: 401, error: auth.error };
+      } else if (action === "createTask" || action === "addGoogleTask") {
+        const taskResult = addGeneralGoogleTask(postData.title, postData.notes, postData.listName || postData.listTitle || "My Tasks");
+        responseData = taskResult;
+      } else if (action === "recordDuplicate" || action === "recordDuplicateOccurrence") {
+        responseData = recordDuplicateOccurrence(postData.factText, postData.category, postData.source);
+      } else if (action === "addFact") {
+        const dupCheck = checkDuplicate(postData.factText);
+        if (dupCheck.isDuplicate && !postData.force) {
+          responseData = { 
+            success: false, 
+            isDuplicate: true, 
+            duplicateReport: dupCheck, 
+            error: "Fact flagged as duplicate. Pass force=true to override." 
+          };
+        } else {
+          const saved = saveFactToSheet({
+            factText: postData.factText,
+            category: postData.category || "General",
+            keywords: postData.keywords || extractKeywords(postData.factText),
+            status: dupCheck.isDuplicate ? "Duplicate (Flagged)" : (postData.status || "Queued"),
+            force: Boolean(postData.force),
+            source: postData.source || "Manual Entry"
+          });
+          responseData = { success: true, fact: saved };
+        }
+      } else if (action === "generateFact") {
+        const generated = generateUniqueFactWithGemini(postData.apiKey);
+        responseData = { success: true, fact: generated };
+      } else if (action === "runDailyAutomation") {
+        responseData = dailyMidnightTrigger();
+      } else if (action === "archiveFact") {
+        responseData = archiveSpecificFact(postData.id || postData.factId, postData.factText);
+      } else if (action === "consolidateArchive" || action === "consolidateDuplicatesArchive" || action === "regroupArchive" || action === "regroupDuplicatesArchive") {
+        responseData = consolidateDuplicatesArchive();
+      } else if (action === "deleteTask" || action === "deleteGoogleTask") {
+        responseData = deleteGoogleTaskById(postData.taskId);
+      } else if (action === "saveSetting") {
+        const key = String(postData.key || "").trim();
+        if (ALLOWED_SETTING_KEYS.indexOf(key) === -1) {
+          responseData = { success: false, status: 400, error: "Unsupported setting key: " + key };
+        } else {
+          saveSetting(key, postData.value);
+          responseData = { success: true, message: `Setting ${key} saved.` };
+        }
+      } else if (action === "setupTrigger") {
+        const triggerRes = setupMidnightTrigger();
+        responseData = triggerRes;
+      } else {
+        responseData = { success: false, error: "Unknown POST action: " + action };
+      }
     }
   } catch (err) {
     responseData = { success: false, error: err.message };

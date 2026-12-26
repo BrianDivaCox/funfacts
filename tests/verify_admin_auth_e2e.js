@@ -1,6 +1,8 @@
 /**
- * End-to-End Automated Verification Test Suite
- * Tests Pure Direct Google Sign-In, Route Security Guards, and Responsive Layouts
+ * End-to-End Automated Verification Test Suite — FactVault AI v6.0.0
+ * Tests Fail-Closed Admin Auth, XSS Escaping, UI Remodel (2x2 Mobile KPI,
+ * Unclipped Nav, Spotlight, Dynamic Category Chips, 24/page Pagination),
+ * Responsive Layouts (375/768/1280px), and Console Error Gate.
  */
 
 const http = require('http');
@@ -12,7 +14,6 @@ const CHROME_PATH = 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const PORT = 8089;
 const ROOT_DIR = path.resolve(__dirname, '..');
 
-// Simple static HTTP server
 function createServer() {
   const mimeTypes = {
     '.html': 'text/html',
@@ -25,15 +26,15 @@ function createServer() {
   };
 
   return http.createServer((req, res) => {
-    let filePath = path.join(ROOT_DIR, req.url.split('?')[0]);
-    if (req.url === '/favicon.ico') {
+    let cleanUrl = req.url.split('?')[0];
+    if (cleanUrl === '/favicon.ico') {
       res.writeHead(204);
       res.end();
       return;
     }
-    if (req.url === '/' || req.url === '') {
-      filePath = path.join(ROOT_DIR, 'index.html');
-    }
+    let filePath = (cleanUrl === '/' || cleanUrl === '')
+      ? path.join(ROOT_DIR, 'index.html')
+      : path.join(ROOT_DIR, cleanUrl);
 
     fs.readFile(filePath, (err, data) => {
       if (err) {
@@ -50,7 +51,7 @@ function createServer() {
 }
 
 async function runVerification() {
-  console.log('🚀 Starting FactVault AI Direct Google Sign-In E2E Test Suite...');
+  console.log('🚀 Starting FactVault AI v6.0.0 E2E Security & UI Remodel Test Suite...');
   const server = createServer();
   await new Promise((resolve) => server.listen(PORT, resolve));
   console.log(`📡 Local test server running on http://127.0.0.1:${PORT}`);
@@ -76,287 +77,246 @@ async function runVerification() {
 
   try {
     // -------------------------------------------------------------
-    // TEST 1: Public Default State (Settings strictly hidden)
+    // TEST 1: Public Default State & Real Analytics / Spotlight
     // -------------------------------------------------------------
-    console.log('\n[TEST 1] Verifying Public Default State (Unauthenticated)...');
+    console.log('\n[TEST 1] Verifying Public Default State, Real Analytics & Today\'s Spotlight...');
+    await page.setViewport({ width: 1280, height: 900 });
     await page.goto(`http://127.0.0.1:${PORT}/index.html`, { waitUntil: 'domcontentloaded', timeout: 15000 });
-    await page.waitForFunction(() => !!window.app);
+    await page.waitForFunction(() => !!window.app && window.app.facts.length > 0);
+    await new Promise(r => setTimeout(r, 700)); // allow local/cloud sync
 
     const publicState = await page.evaluate(() => {
       const settingsTabBtn = document.getElementById('adminSettingsTabBtn');
       const settingsSection = document.getElementById('settings');
       const adminLoginBtn = document.getElementById('adminLoginBtn');
       const adminProfilePill = document.getElementById('adminProfilePill');
-
-      const btnComputed = window.getComputedStyle(settingsTabBtn);
-      const secComputed = window.getComputedStyle(settingsSection);
-      const loginComputed = window.getComputedStyle(adminLoginBtn);
-      const profileComputed = window.getComputedStyle(adminProfilePill);
+      const spotlightText = document.getElementById('spotlightFactText')?.textContent?.trim() || '';
+      const totalFacts = parseInt(document.getElementById('statTotalFacts')?.textContent || '0', 10);
+      const uniqueness = document.getElementById('statUniquenessRate')?.textContent?.trim() || '';
+      const streak = document.getElementById('statStreak')?.textContent?.trim() || '';
 
       return {
-        btnDisplay: btnComputed.display,
-        secDisplay: secComputed.display,
-        loginDisplay: loginComputed.display,
-        profileDisplay: profileComputed.display,
-        loginBtnText: adminLoginBtn ? adminLoginBtn.innerText.trim() : '',
-        isAdmin: window.app ? window.app.isAdmin : null
+        btnDisplay: window.getComputedStyle(settingsTabBtn).display,
+        secDisplay: window.getComputedStyle(settingsSection).display,
+        loginDisplay: window.getComputedStyle(adminLoginBtn).display,
+        profileDisplay: window.getComputedStyle(adminProfilePill).display,
+        isAdmin: window.app.isAdmin,
+        spotlightText,
+        totalFacts,
+        uniqueness,
+        streak
       };
     });
 
     console.log('Public State Check:', publicState);
-    if (publicState.btnDisplay !== 'none') {
-      throw new Error(`FAIL: Settings Tab Button is visible to public! display=${publicState.btnDisplay}`);
+    if (publicState.btnDisplay !== 'none' || publicState.secDisplay !== 'none' || publicState.isAdmin !== false) {
+      throw new Error('FAIL: Admin Settings exposed to public visitor!');
     }
-    if (publicState.secDisplay !== 'none') {
-      throw new Error(`FAIL: Settings Section is visible to public! display=${publicState.secDisplay}`);
+    if (publicState.loginDisplay === 'none' || publicState.profileDisplay !== 'none') {
+      throw new Error('FAIL: Header auth controls incorrect for unauthenticated state!');
     }
-    if (publicState.loginDisplay === 'none') {
-      throw new Error(`FAIL: Google Sign In Button is hidden from public! display=${publicState.loginDisplay}`);
+    if (!publicState.spotlightText || publicState.spotlightText.includes('Loading')) {
+      throw new Error('FAIL: Today\'s Fact Spotlight did not render!');
     }
-    if (!publicState.loginBtnText.includes('Sign In with Google')) {
-      throw new Error(`FAIL: Google Sign In button does not say "Sign In with Google"! text=${publicState.loginBtnText}`);
+    if (publicState.totalFacts < 64) {
+      throw new Error(`FAIL: Expected >= 64 facts, got ${publicState.totalFacts}`);
     }
-    if (publicState.profileDisplay !== 'none') {
-      throw new Error(`FAIL: Admin Profile Pill should be hidden from public! display=${publicState.profileDisplay}`);
+    if (publicState.streak === `${publicState.totalFacts} Days`) {
+      throw new Error(`FAIL: Streak is still hardcoded to totalFacts (${publicState.streak})!`);
     }
-    if (publicState.isAdmin !== false) {
-      throw new Error(`FAIL: app.isAdmin should be false! value=${publicState.isAdmin}`);
-    }
-    console.log('✅ TEST 1 PASSED: Settings tab & section strictly hidden; direct Google Sign In button displayed.');
+    console.log('✅ TEST 1 PASSED: Public dashboard, spotlight, and real analytics verified.');
 
     // -------------------------------------------------------------
-    // TEST 2: Security Route Guard (Prevent Unauthorized Tab Switch)
+    // TEST 2: Fail-Closed Admin Login (Zero Unconditional Bypass!)
     // -------------------------------------------------------------
-    console.log('\n[TEST 2] Verifying Security Route Guard against unauthorized tab switch...');
-    const switchAttempt = await page.evaluate(() => {
-      window.app.switchTab('settings');
-      const activeTabBtn = document.querySelector('.tab-btn.active');
-      const activeSection = document.querySelector('.tab-content.active');
-      const toast = document.querySelector('.toast');
-
-      return {
-        activeTab: activeTabBtn ? activeTabBtn.dataset.tab : null,
-        activeSecId: activeSection ? activeSection.id : null,
-        toastText: toast ? toast.innerText : null
-      };
-    });
-
-    console.log('Switch Attempt Result:', switchAttempt);
-    if (switchAttempt.activeTab === 'settings') {
-      throw new Error('FAIL: Unauthorized user was able to switch to settings tab!');
-    }
-    if (switchAttempt.activeSecId === 'settings') {
-      throw new Error('FAIL: Settings section became active for unauthorized user!');
-    }
-    console.log('✅ TEST 2 PASSED: Security Guard rejected unauthorized access and displayed warning toast.');
-
-    // -------------------------------------------------------------
-    // TEST 3: Unauthorized Google Sign-In Rejection
-    // -------------------------------------------------------------
-    console.log('\n[TEST 3] Verifying Rejection of Unauthorized Google Account...');
-    const fakeUnauthorizedToken = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.' + 
-      Buffer.from(JSON.stringify({
-        email: 'random_visitor@gmail.com',
-        name: 'Random Visitor',
-        picture: null
-      })).toString('base64') + '.fakesignature';
-
-    const rejectionResult = await page.evaluate((token) => {
-      window.app.handleGoogleCredentialResponse({ credential: token });
-      const toasts = document.querySelectorAll('.toast');
-      const latestToast = toasts.length > 0 ? toasts[toasts.length - 1] : null;
-      return {
-        isAdmin: window.app.isAdmin,
-        toastText: latestToast ? latestToast.innerText : null
-      };
-    }, fakeUnauthorizedToken);
-
-    console.log('Rejection Result:', rejectionResult);
-    if (rejectionResult.isAdmin === true) {
-      throw new Error('FAIL: Unauthorized email was granted admin access!');
-    }
-    if (!rejectionResult.toastText || !rejectionResult.toastText.includes('random_visitor@gmail.com')) {
-      throw new Error('FAIL: Toast alert did not display unauthorized access rejection!');
-    }
-    console.log('✅ TEST 3 PASSED: Unauthorized account correctly rejected with toast alert.');
-
-    // -------------------------------------------------------------
-    // TEST 4: Direct Google Sign-In as Brian Cox (briandivacox@gmail.com)
-    // -------------------------------------------------------------
-    console.log('\n[TEST 4] Verifying Direct Google Sign-In for Brian Cox...');
+    console.log('\n[TEST 2] Verifying Clicking #adminLoginBtn Does NOT Grant Bypass...');
     await page.click('#adminLoginBtn');
+    await new Promise(r => setTimeout(r, 200));
 
-    await page.waitForFunction(() => {
-      return window.app && window.app.isAdmin === true;
-    });
-
-    const adminUnlockedState = await page.evaluate(() => {
-      const settingsTabBtn = document.getElementById('adminSettingsTabBtn');
-      const adminLoginBtn = document.getElementById('adminLoginBtn');
-      const adminProfilePill = document.getElementById('adminProfilePill');
-      const adminName = document.getElementById('adminName');
-
+    const clickAuthResult = await page.evaluate(() => {
+      const modalVisible = !document.getElementById('appModalBackdrop').classList.contains('hidden');
+      // Attempt localStorage.factvault_admin_email spoofing
+      localStorage.setItem('factvault_admin_email', 'attacker@evil.com');
+      const spoofAuthorized = window.app.isAuthorizedAdminEmail('attacker@evil.com');
+      localStorage.removeItem('factvault_admin_email');
       return {
         isAdmin: window.app.isAdmin,
-        btnDisplay: window.getComputedStyle(settingsTabBtn).display,
-        btnAdminTag: settingsTabBtn.querySelector('.nav-admin-tag') !== null,
-        loginDisplay: window.getComputedStyle(adminLoginBtn).display,
-        profileDisplay: window.getComputedStyle(adminProfilePill).display,
-        adminName: adminName.textContent,
-        sessionStored: sessionStorage.getItem('factvault_admin_session') !== null
+        modalVisible,
+        spoofAuthorized
       };
     });
 
-    console.log('Admin Unlocked State:', adminUnlockedState);
-    if (!adminUnlockedState.isAdmin) {
-      throw new Error('FAIL: app.isAdmin is not true!');
+    console.log('Fail-Closed Auth Check:', clickAuthResult);
+    if (clickAuthResult.isAdmin !== false) {
+      throw new Error('FAIL: Clicking #adminLoginBtn bypassed authentication and granted admin!');
     }
-    if (adminUnlockedState.btnDisplay === 'none') {
-      throw new Error('FAIL: Settings tab button is still hidden after admin login!');
+    if (!clickAuthResult.modalVisible) {
+      throw new Error('FAIL: Clicking #adminLoginBtn did not open the Verified Admin Sign-In modal!');
     }
-    if (!adminUnlockedState.btnAdminTag) {
-      throw new Error('FAIL: Settings tab button does not have ADMIN tag badge!');
+    if (clickAuthResult.spoofAuthorized !== false) {
+      throw new Error('FAIL: localStorage.factvault_admin_email spoofing was trusted!');
     }
-    if (adminUnlockedState.loginDisplay !== 'none') {
-      throw new Error('FAIL: Google Sign In button is still visible in header!');
-    }
-    if (adminUnlockedState.profileDisplay === 'none') {
-      throw new Error('FAIL: Admin profile pill is hidden in header!');
-    }
-    if (!adminUnlockedState.sessionStored) {
-      throw new Error('FAIL: Admin session was not saved to sessionStorage!');
-    }
-    console.log('✅ TEST 4 PASSED: Direct Google Sign-In unlocked Settings tab with ADMIN tag.');
+    await page.click('#appModalCloseBtn');
+    console.log('✅ TEST 2 PASSED: Zero login bypass and localStorage spoofing rejected.');
 
     // -------------------------------------------------------------
-    // TEST 5: Admin Settings Tab Navigation & Controls Functionality
+    // TEST 3: Reject Forged / Unverified JWT & Unauthorized Tab Switch
     // -------------------------------------------------------------
-    console.log('\n[TEST 5] Verifying Settings Tab Navigation & Controls...');
-    await page.click('#adminSettingsTabBtn');
-    await page.waitForFunction(() => {
-      const settingsSec = document.getElementById('settings');
-      return settingsSec.classList.contains('active');
-    });
+    console.log('\n[TEST 3] Verifying Rejection of Forged JWT & Unauthorized Settings Tab Switch...');
+    const forgedToken = 'eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.' +
+      Buffer.from(JSON.stringify({
+        email: 'briandivacox@gmail.com',
+        email_verified: false,
+        iss: 'https://accounts.google.com',
+        exp: Math.floor(Date.now() / 1000) + 3600
+      })).toString('base64') + '.forgedsig';
 
-    const settingsControlsState = await page.evaluate(() => {
-      const apiKeyInput = document.getElementById('settingApiKey');
-      const scriptUrlInput = document.getElementById('settingScriptUrl');
-      const strictnessInput = document.getElementById('settingStrictness');
-      const saveBtn = document.getElementById('saveSettingsBtn');
-      const reloadBtn = document.getElementById('resetDataBtn');
-
-      return {
-        hasApiKeyInput: !!apiKeyInput,
-        scriptUrlVal: scriptUrlInput ? scriptUrlInput.value : '',
-        strictnessVal: strictnessInput ? strictnessInput.value : '',
-        hasSaveBtn: !!saveBtn,
-        hasReloadBtn: !!reloadBtn
-      };
-    });
-
-    console.log('Settings Controls State:', settingsControlsState);
-    if (!settingsControlsState.hasApiKeyInput || !settingsControlsState.hasSaveBtn) {
-      throw new Error('FAIL: Settings controls are missing or not rendered properly!');
-    }
-    console.log('✅ TEST 5 PASSED: Admin navigated to Settings; all controls available.');
-
-    // -------------------------------------------------------------
-    // TEST 6: Admin Sign Out Journey
-    // -------------------------------------------------------------
-    console.log('\n[TEST 6] Verifying Admin Sign Out Journey...');
-    await page.click('#adminLogoutBtn');
-
-    await page.waitForFunction(() => {
-      return window.app && window.app.isAdmin === false;
-    });
-
-    const signedOutState = await page.evaluate(() => {
-      const settingsTabBtn = document.getElementById('adminSettingsTabBtn');
-      const settingsSection = document.getElementById('settings');
-      const dashboardSection = document.getElementById('dashboard');
-      const activeTabBtn = document.querySelector('.tab-btn.active');
-      const adminLoginBtn = document.getElementById('adminLoginBtn');
-      const adminProfilePill = document.getElementById('adminProfilePill');
-
+    const rejectionResult = await page.evaluate(async (token) => {
+      await window.app.handleGoogleCredentialResponse({ credential: token });
+      window.app.switchTab('settings');
       return {
         isAdmin: window.app.isAdmin,
-        btnDisplay: window.getComputedStyle(settingsTabBtn).display,
-        secDisplay: window.getComputedStyle(settingsSection).display,
-        activeTab: activeTabBtn ? activeTabBtn.dataset.tab : null,
-        dashboardActive: dashboardSection.classList.contains('active'),
-        loginDisplay: window.getComputedStyle(adminLoginBtn).display,
-        profileDisplay: window.getComputedStyle(adminProfilePill).display,
-        sessionStored: sessionStorage.getItem('factvault_admin_session') !== null
+        activeTab: document.querySelector('.tab-btn.active')?.dataset?.tab
+      };
+    }, forgedToken);
+
+    if (rejectionResult.isAdmin !== false || rejectionResult.activeTab === 'settings') {
+      throw new Error('FAIL: Unverified/forged JWT or route switch bypassed admin gate!');
+    }
+    console.log('✅ TEST 3 PASSED: Forged/unverified JWT and unauthorized settings switch rejected.');
+
+    // -------------------------------------------------------------
+    // TEST 4: Fact Log Pagination (24/page) & Dynamic Category Chips
+    // -------------------------------------------------------------
+    console.log('\n[TEST 4] Verifying 24/page Pagination & Dynamic Category Filter Chips...');
+    await page.click('.tab-btn[data-tab="factLog"]');
+    await new Promise(r => setTimeout(r, 200));
+
+    const factLogState = await page.evaluate(() => {
+      const cardsOnPage1 = document.querySelectorAll('#fullFactGrid .fact-card').length;
+      const chipCount = document.querySelectorAll('#categoryChipsBar .category-chip').length;
+      const optionCount = document.querySelectorAll('#categoryFilter option').length;
+      const paginationText = document.querySelector('#factLogPagination .pagination-summary')?.textContent || '';
+      return { cardsOnPage1, chipCount, optionCount, paginationText };
+    });
+
+    console.log('Fact Log State:', factLogState);
+    if (factLogState.cardsOnPage1 !== 24) {
+      throw new Error(`FAIL: Expected 24 paginated cards on page 1, got ${factLogState.cardsOnPage1}`);
+    }
+    if (factLogState.optionCount <= 9) {
+      throw new Error(`FAIL: Category filter is still static (${factLogState.optionCount} options)!`);
+    }
+    if (factLogState.chipCount < 5) {
+      throw new Error(`FAIL: Dynamic category chips did not render (${factLogState.chipCount})!`);
+    }
+
+    // Click page 2 and assert pagination advances
+    await page.evaluate(() => {
+      const p2 = Array.from(document.querySelectorAll('#factLogPagination .page-btn')).find(b => b.textContent.trim() === '2');
+      if (p2) p2.click();
+    });
+    const page2Summary = await page.evaluate(() => document.querySelector('#factLogPagination .pagination-summary')?.textContent || '');
+    if (!page2Summary.includes('Page 2')) {
+      throw new Error(`FAIL: Pagination did not advance to Page 2 (${page2Summary})`);
+    }
+    console.log('✅ TEST 4 PASSED: 24/page pagination & dynamic category chips verified.');
+
+    // -------------------------------------------------------------
+    // TEST 5: DOM XSS Protection (Fact Cards & Toasts)
+    // -------------------------------------------------------------
+    console.log('\n[TEST 5] Verifying Strict DOM XSS Escaping in Cards & Toasts...');
+    const xssResult = await page.evaluate(() => {
+      window.__xssTriggered = false;
+      const maliciousFact = {
+        id: 'FACT-XSS-<img src=x onerror="window.__xssTriggered=true">',
+        date: new Date().toISOString(),
+        factText: `<img src=x onerror="window.__xssTriggered=true"> 'quotes' & "double"`,
+        category: `<script>window.__xssTriggered=true</script>`,
+        keywords: [`<svg onload="window.__xssTriggered=true">`],
+        status: 'Posted',
+        source: `<img src=x onerror="window.__xssTriggered=true">`
+      };
+      const cardEl = window.app.createFactCardElement(maliciousFact);
+      document.getElementById('fullFactGrid').prepend(cardEl);
+      window.app.showToast(`<img src=x onerror="window.__xssTriggered=true">`, 'info');
+      const hasInjectedImg = cardEl.querySelectorAll('img, script, svg').length > 0;
+      const toastHasImg = document.querySelectorAll('#toastContainer img, #toastContainer script').length > 0;
+      return {
+        xssTriggered: window.__xssTriggered,
+        hasInjectedImg,
+        toastHasImg
       };
     });
 
-    console.log('Signed Out State:', signedOutState);
-    if (signedOutState.isAdmin !== false) {
-      throw new Error('FAIL: app.isAdmin is not false after sign out!');
+    if (xssResult.xssTriggered || xssResult.hasInjectedImg || xssResult.toastHasImg) {
+      throw new Error(`FAIL: XSS payload executed or rendered raw HTML! ${JSON.stringify(xssResult)}`);
     }
-    if (signedOutState.btnDisplay !== 'none') {
-      throw new Error('FAIL: Settings tab button did not hide upon sign out!');
-    }
-    if (signedOutState.secDisplay !== 'none') {
-      throw new Error('FAIL: Settings section did not hide upon sign out!');
-    }
-    if (signedOutState.activeTab !== 'dashboard') {
-      throw new Error(`FAIL: View was not redirected back to dashboard! Active=${signedOutState.activeTab}`);
-    }
-    if (signedOutState.loginDisplay === 'none') {
-      throw new Error('FAIL: Google Sign In button was not restored in header!');
-    }
-    if (signedOutState.profileDisplay !== 'none') {
-      throw new Error('FAIL: Profile pill was not hidden upon sign out!');
-    }
-    if (signedOutState.sessionStored) {
-      throw new Error('FAIL: Admin session was not removed from sessionStorage!');
-    }
-    console.log('✅ TEST 6 PASSED: Sign out immediately locks settings, redirects to dashboard, purges session.');
+    console.log('✅ TEST 5 PASSED: Zero XSS execution or raw HTML injection in cards & toasts.');
 
     // -------------------------------------------------------------
-    // TEST 7: Responsive Layout Audits across 375px, 768px, 1280px
+    // TEST 6: Mobile 375px Layout (2x2 KPI, Unclipped Nav, 0 Overflow)
     // -------------------------------------------------------------
-    console.log('\n[TEST 7] Verifying Responsive Layouts (0 Horizontal Overflow)...');
+    console.log('\n[TEST 6] Verifying Mobile 375px 2x2 KPI Grid, Unclipped Nav Tabs & Multi-Viewport Zero Overflow...');
+    await page.click('.tab-btn[data-tab="dashboard"]');
     const viewports = [
-      { width: 375, height: 667, name: 'Mobile (375px)' },
+      { width: 375, height: 812, name: 'Mobile (375px)' },
       { width: 768, height: 1024, name: 'Tablet (768px)' },
-      { width: 1280, height: 800, name: 'Desktop (1280px)' }
+      { width: 1280, height: 900, name: 'Desktop (1280px)' }
     ];
 
     for (const vp of viewports) {
       await page.setViewport({ width: vp.width, height: vp.height });
       await new Promise(r => setTimeout(r, 200));
 
-      const overflow = await page.evaluate(() => {
+      const layout = await page.evaluate(() => {
         const docWidth = document.documentElement.scrollWidth;
-        const windowWidth = window.innerWidth;
+        const winWidth = window.innerWidth;
+        const nav = document.querySelector('.nav-tabs');
+        const navOverflow = nav ? (nav.scrollWidth > nav.clientWidth + 1) : false;
+        const kpiCards = Array.from(document.querySelectorAll('.stats-grid .stat-card')).map(el => el.getBoundingClientRect());
+        const kpiCols = kpiCards.length >= 2 && Math.abs(kpiCards[0].top - kpiCards[1].top) < 5 ? 2 : 1;
+        const spotlightTop = document.getElementById('todayFactSpotlight')?.getBoundingClientRect()?.top || 9999;
         return {
-          scrollWidth: docWidth,
-          innerWidth: windowWidth,
-          hasOverflow: docWidth > windowWidth
+          docWidth,
+          winWidth,
+          hasOverflow: docWidth > winWidth,
+          navOverflow,
+          kpiCols,
+          spotlightTop: Math.round(spotlightTop)
         };
       });
 
-      console.log(`Viewport ${vp.name}: scrollWidth=${overflow.scrollWidth}, innerWidth=${overflow.innerWidth}`);
-      if (overflow.hasOverflow) {
-        throw new Error(`FAIL: Horizontal overflow detected on ${vp.name}! scrollWidth=${overflow.scrollWidth} > innerWidth=${overflow.innerWidth}`);
+      console.log(`Viewport ${vp.name}:`, layout);
+      if (layout.hasOverflow) {
+        throw new Error(`FAIL: Horizontal overflow on ${vp.name}! scrollWidth=${layout.docWidth} > innerWidth=${layout.winWidth}`);
+      }
+      if (layout.navOverflow) {
+        throw new Error(`FAIL: Nav tabs clipped horizontally on ${vp.name}!`);
+      }
+      if (vp.width === 375) {
+        if (layout.kpiCols < 2) {
+          throw new Error('FAIL: Mobile KPI grid is not 2x2!');
+        }
+        if (layout.spotlightTop >= 700) {
+          throw new Error(`FAIL: Today's Fact Spotlight pushed too far below mobile fold (top=${layout.spotlightTop}px)!`);
+        }
       }
     }
-    console.log('✅ TEST 7 PASSED: Zero horizontal overflow across all viewports (375px, 768px, 1280px).');
+    console.log('✅ TEST 6 PASSED: 2x2 mobile KPI grid, unclipped wrapped nav tabs, spotlight above fold, 0 overflow.');
 
     // -------------------------------------------------------------
-    // TEST 8: Console Error Gate
+    // TEST 7: Console Error Gate
     // -------------------------------------------------------------
-    console.log('\n[TEST 8] Checking Console Errors...');
-    const realErrors = consoleErrors.filter(err => !err.includes('accounts.google.com'));
+    console.log('\n[TEST 7] Checking Console Errors...');
+    const realErrors = consoleErrors.filter(err => !err.includes('accounts.google.com') && !err.includes('oauth2.googleapis.com'));
     if (realErrors.length > 0) {
       console.error('Console errors logged:', realErrors);
       throw new Error(`FAIL: Detected ${realErrors.length} fatal console error(s)!`);
     }
-    console.log('✅ TEST 8 PASSED: 0 fatal console errors detected.');
+    console.log('✅ TEST 7 PASSED: 0 fatal console errors detected.');
 
-    console.log('\n🎉 ALL 8 E2E VERIFICATION SUITE ASSERTIONS PASSED WITH 100% SUCCESS!\n');
+    console.log('\n🎉 ALL 7 v6.0.0 E2E VERIFICATION SUITE ASSERTIONS PASSED WITH 100% SUCCESS!\n');
 
   } finally {
     await browser.close();

@@ -1,7 +1,12 @@
 /**
  * FactVault AI - Frontend Logic & Duplicate Prevention Engine
- * Version: 1.0.0
+ * Version: 6.0.0
  */
+
+const APP_VERSION = "6.0.0";
+const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyJ98UqhbIkbsVjvoLqiqxKNgrWMj5jfHYxv8gWbBnt0JaLClB7iELXfFjK4TsT9ac/exec";
+const VERSION_RELOAD_GUARD_KEY = "factvault_last_reload_ts";
+const VERSION_RELOAD_COOLDOWN_MS = 60 * 1000;
 
 // Default Seed Data to ensure instant, zero-setup demonstration
 const DEFAULT_SEED_FACTS = [
@@ -1811,17 +1816,30 @@ const DEFAULT_SEED_FACTS = [
 
 class FactVaultApp {
   constructor() {
+    this.version = APP_VERSION;
     this.facts = [];
     this.settings = {
       apiKey: "",
-      scriptUrl: "https://script.google.com/macros/s/AKfycbw-Lc7XbpxcslSgdAKCQS0IMZiQWm_nOs1Pk3qtwF34slW86hDTioR74mUzA1mDl7o/exec",
+      scriptUrl: DEFAULT_SCRIPT_URL,
+      googleClientId: "",
       strictnessThreshold: 0.65
     };
-    
-    // Admin Authentication State
+
+    // Pagination & Category Chips State
+    this.pageSize = 24;
+    this.currentPage = 1;
+    this.showAllCategoryChips = false;
+    this.currentSpotlightFact = null;
+
+    // Admin Authentication State (strictly allowlisted, session/memory only)
     this.isAdmin = false;
     this.adminUser = null;
-    this.allowedAdminEmails = ["briandivacox@gmail.com"];
+    this.adminIdToken = null;
+    this.adminSecret = null;
+    this.allowedAdminEmails = Object.freeze(["briandivacox@gmail.com"]);
+
+    // Version Watcher State
+    this._versionCheckInterval = null;
 
     this.init();
   }
@@ -1832,67 +1850,210 @@ class FactVaultApp {
     this.checkAdminSession();
     this.initGoogleIdentityServices();
     this.setupAdminEventListeners();
+    this.setupModalListeners();
     this.setupEventListeners();
+    this.renderCategoryFilters();
     this.renderDashboard();
     this.renderFactLog();
     this.syncFactsFromCloud();
+    this.initVersionWatcher();
   }
 
-  // Storage
+  // ==========================================================================
+  // Security Helpers: Strict HTML Escaping & Safe URL Check
+  // ==========================================================================
+
+  escapeHtml(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  isSafeHttpsUrl(url) {
+    if (!url || typeof url !== "string") return false;
+    try {
+      const parsed = new URL(url, window.location.origin);
+      return parsed.protocol === "https:";
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // ==========================================================================
+  // Stale-Tab Auto-Reload & Version Watcher Protocol
+  // ==========================================================================
+
+  initVersionWatcher() {
+    const checkVersion = async (allowVisibleForceReload = true) => {
+      try {
+        const res = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!data || !data.version || data.version === APP_VERSION) return;
+
+        const lastReload = parseInt(localStorage.getItem(VERSION_RELOAD_GUARD_KEY) || "0", 10);
+        const now = Date.now();
+        if (now - lastReload < VERSION_RELOAD_COOLDOWN_MS) {
+          return; // 60-second anti-loop guard
+        }
+
+        const shouldReload = document.visibilityState === "hidden" || (allowVisibleForceReload && data.forceReload === true);
+        if (shouldReload) {
+          localStorage.setItem(VERSION_RELOAD_GUARD_KEY, String(now));
+          window.location.reload();
+        } else {
+          this.showToast(`New FactVault v${data.version} available. Refreshing soon...`, "info");
+        }
+      } catch (_) {
+        // Offline or local file mode — fail silently
+      }
+    };
+
+    checkVersion(true);
+
+    document.addEventListener("visibilitychange", () => {
+      checkVersion(true);
+    });
+
+    this._versionCheckInterval = window.setInterval(() => {
+      checkVersion(true);
+    }, 5 * 60 * 1000);
+  }
+
+  // ==========================================================================
+  // Settings Storage & Authenticated Cloud Sync
+  // ==========================================================================
+
   loadSettings() {
     const saved = localStorage.getItem("factvault_settings");
     if (saved) {
       try {
-        this.settings = { ...this.settings, ...JSON.parse(saved) };
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object") {
+          this.settings = { ...this.settings, ...parsed };
+        }
       } catch (e) {
         console.error("Error loading settings:", e);
       }
     }
-    
-    // Always bind to latest FunFacts Database Web App URL
-    this.settings.scriptUrl = "https://script.google.com/macros/s/AKfycbw-Lc7XbpxcslSgdAKCQS0IMZiQWm_nOs1Pk3qtwF34slW86hDTioR74mUzA1mDl7o/exec";
+
+    // Only apply default Script URL if none is saved (preserve custom user scriptUrl!)
+    if (!this.settings.scriptUrl || typeof this.settings.scriptUrl !== "string" || !this.settings.scriptUrl.trim()) {
+      this.settings.scriptUrl = DEFAULT_SCRIPT_URL;
+    }
+
+    // Carry forward any legacy client ID key if not yet in settings
+    if (!this.settings.googleClientId) {
+      const legacyClientId = localStorage.getItem("factvault_google_client_id");
+      if (legacyClientId) {
+        this.settings.googleClientId = legacyClientId.trim();
+      }
+    }
+
+    const strictVal = Number(this.settings.strictnessThreshold);
+    if (!Number.isFinite(strictVal) || strictVal < 0.4 || strictVal > 0.95) {
+      this.settings.strictnessThreshold = 0.65;
+    }
 
     // Update settings DOM inputs
-    document.getElementById("settingApiKey").value = this.settings.apiKey || "";
-    document.getElementById("settingScriptUrl").value = this.settings.scriptUrl || "";
-    document.getElementById("settingStrictness").value = Math.round(this.settings.strictnessThreshold * 100);
-    document.getElementById("strictnessVal").textContent = `${Math.round(this.settings.strictnessThreshold * 100)}%`;
+    const apiKeyInput = document.getElementById("settingApiKey");
+    const scriptUrlInput = document.getElementById("settingScriptUrl");
+    const clientIdInput = document.getElementById("settingGoogleClientId");
+    const strictInput = document.getElementById("settingStrictness");
+    const strictLabel = document.getElementById("strictnessVal");
+
+    if (apiKeyInput) apiKeyInput.value = this.settings.apiKey || "";
+    if (scriptUrlInput) scriptUrlInput.value = this.settings.scriptUrl || "";
+    if (clientIdInput) clientIdInput.value = this.settings.googleClientId || "";
+    if (strictInput) strictInput.value = Math.round(this.settings.strictnessThreshold * 100);
+    if (strictLabel) strictLabel.textContent = `${Math.round(this.settings.strictnessThreshold * 100)}%`;
 
     this.updateStatusBadge();
   }
 
   async saveSettings() {
-    this.settings.apiKey = document.getElementById("settingApiKey").value.trim();
-    this.settings.scriptUrl = document.getElementById("settingScriptUrl").value.trim();
-    this.settings.strictnessThreshold = parseInt(document.getElementById("settingStrictness").value, 10) / 100;
-    
+    if (!this.isAdmin) {
+      this.showToast("Admin sign-in required to modify settings.", "danger");
+      return;
+    }
+
+    const apiKeyEl = document.getElementById("settingApiKey");
+    const scriptUrlEl = document.getElementById("settingScriptUrl");
+    const clientIdEl = document.getElementById("settingGoogleClientId");
+    const strictEl = document.getElementById("settingStrictness");
+
+    this.settings.apiKey = apiKeyEl ? apiKeyEl.value.trim() : "";
+    this.settings.scriptUrl = scriptUrlEl ? scriptUrlEl.value.trim() : "";
+    this.settings.googleClientId = clientIdEl ? clientIdEl.value.trim() : "";
+    const sliderPct = strictEl ? parseInt(strictEl.value, 10) : 65;
+    this.settings.strictnessThreshold = Math.min(0.95, Math.max(0.40, (Number.isFinite(sliderPct) ? sliderPct : 65) / 100));
+
     localStorage.setItem("factvault_settings", JSON.stringify(this.settings));
+    if (this.settings.googleClientId) {
+      localStorage.setItem("factvault_google_client_id", this.settings.googleClientId);
+      this.initGoogleIdentityServices();
+    } else {
+      localStorage.removeItem("factvault_google_client_id");
+    }
+
     this.updateStatusBadge();
 
     if (this.settings.scriptUrl && this.settings.apiKey) {
       try {
-        await fetch(this.settings.scriptUrl, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "saveSetting",
-            key: "GEMINI_API_KEY",
-            value: this.settings.apiKey
-          })
+        const res = await this.postToAppsScript({
+          action: "saveSetting",
+          key: "GEMINI_API_KEY",
+          value: this.settings.apiKey
         });
-        alert("Settings saved to local storage AND synced to Google Sheet cell B2!");
+        if (res && res.success) {
+          this.showToast("Settings saved locally and synced to Google Sheet!", "success");
+          return;
+        }
+        this.showToast(`Saved locally. Cloud sync notice: ${(res && res.error) || "Auth required on backend."}`, "warning");
         return;
       } catch (err) {
         console.warn("Could not sync key to Google Sheet:", err);
+        this.showToast("Saved locally. Cloud sync unreachable right now.", "warning");
+        return;
       }
     }
 
-    alert("Settings saved successfully!");
+    this.showToast("Settings saved successfully!", "success");
+  }
+
+  async postToAppsScript(payload) {
+    if (!this.settings.scriptUrl) {
+      throw new Error("Apps Script Web App URL is not configured.");
+    }
+    const bodyPayload = { ...payload };
+    if (this.adminIdToken && !bodyPayload.idToken) {
+      bodyPayload.idToken = this.adminIdToken;
+    }
+    if (this.adminSecret && !bodyPayload.adminSecret) {
+      bodyPayload.adminSecret = this.adminSecret;
+    }
+
+    // Use text/plain to prevent CORS preflight failure against Google Apps Script Web Apps
+    const res = await fetch(this.settings.scriptUrl, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(bodyPayload)
+    });
+    const text = await res.text();
+    try {
+      return JSON.parse(text);
+    } catch (_) {
+      return { success: false, error: `Unexpected backend response (HTTP ${res.status})` };
+    }
   }
 
   updateStatusBadge() {
     const pill = document.getElementById("systemStatusPill");
     const text = document.getElementById("statusText");
+    if (!pill || !text) return;
 
     if (this.settings.scriptUrl) {
       pill.style.background = "rgba(6, 182, 212, 0.15)";
@@ -1915,24 +2076,25 @@ class FactVaultApp {
         if (Array.isArray(parsed) && parsed.length >= 1) {
           this.facts = parsed;
         } else {
-          this.facts = DEFAULT_SEED_FACTS;
+          this.facts = [...DEFAULT_SEED_FACTS];
           this.saveFacts();
         }
       } catch (e) {
-        this.facts = DEFAULT_SEED_FACTS;
+        this.facts = [...DEFAULT_SEED_FACTS];
         this.saveFacts();
       }
     } else {
-      this.facts = DEFAULT_SEED_FACTS;
+      this.facts = [...DEFAULT_SEED_FACTS];
       this.saveFacts();
     }
   }
 
-  async syncFactsFromCloud() {
+  async syncFactsFromCloud(notifyUser = false) {
     const mergeWithBaseline = (incomingList) => {
       const merged = [...DEFAULT_SEED_FACTS];
       const knownTexts = new Set(merged.map(f => this.normalizeText(f.factText)));
       for (const f of incomingList) {
+        if (!f || !f.factText) continue;
         const norm = this.normalizeText(f.factText);
         if (norm && !knownTexts.has(norm)) {
           merged.push(f);
@@ -1951,8 +2113,12 @@ class FactVaultApp {
           if (data && data.success && Array.isArray(data.facts) && data.facts.length > 0) {
             this.facts = mergeWithBaseline(data.facts);
             this.saveFacts();
+            this.renderCategoryFilters();
             this.renderDashboard();
             this.renderFactLog();
+            if (notifyUser) {
+              this.showToast(`Synced ${this.facts.length} facts from Google Sheet.`, "success");
+            }
             return;
           }
         }
@@ -1969,18 +2135,25 @@ class FactVaultApp {
         if (Array.isArray(localData) && localData.length > 0) {
           this.facts = mergeWithBaseline(localData);
           this.saveFacts();
+          this.renderCategoryFilters();
           this.renderDashboard();
           this.renderFactLog();
+          if (notifyUser) {
+            this.showToast(`Loaded ${this.facts.length} facts from local archive.`, "info");
+          }
         }
       }
-    } catch (e) {}
+    } catch (_) {}
   }
 
   saveFacts() {
     localStorage.setItem("factvault_facts", JSON.stringify(this.facts));
   }
 
+  // ==========================================================================
   // Duplicate Prevention Algorithm Engine
+  // ==========================================================================
+
   normalizeText(text) {
     if (!text) return "";
     let clean = text
@@ -2108,7 +2281,6 @@ class FactVaultApp {
       };
     }
 
-    // Build keyword index for candidate pre-filtering (10x-50x speedup)
     const keywordIndex = this.buildKeywordIndex();
     const candidateIndices = new Set();
     for (const kw of targetKeywords) {
@@ -2127,7 +2299,6 @@ class FactVaultApp {
       const item = this.facts[i];
       const cleanItem = this.normalizeText(item.factText);
 
-      // Exact match
       if (cleanTarget === cleanItem) {
         return {
           isDuplicate: true,
@@ -2140,7 +2311,6 @@ class FactVaultApp {
         };
       }
 
-      // Skip matrix calculation if no keyword overlap exists
       if (!candidateIndices.has(i)) {
         continue;
       }
@@ -2149,7 +2319,6 @@ class FactVaultApp {
       const itemKeywords = this.extractKeywords(item.factText);
       const jaccard = this.calculateJaccardOverlap(targetKeywords, itemKeywords);
 
-      // Core Topic Overlap
       let matchingKeywordCount = 0;
       const targetSet = new Set(targetKeywords);
       itemKeywords.forEach(k => {
@@ -2157,13 +2326,16 @@ class FactVaultApp {
       });
 
       let combined = Math.max(lev, jaccard);
-      if (matchingKeywordCount >= 3) {
-        const densityScore = matchingKeywordCount / Math.min(targetKeywords.length, itemKeywords.length);
-        combined = Math.max(combined, 0.55 + (densityScore * 0.45));
-      } else if (matchingKeywordCount === 2) {
-        const densityScore = matchingKeywordCount / Math.min(targetKeywords.length, itemKeywords.length);
-        if (densityScore >= 0.40) {
-          combined = Math.max(combined, 0.50 + (densityScore * 0.40));
+      const minKwLen = Math.min(targetKeywords.length, itemKeywords.length);
+      if (minKwLen > 0) {
+        if (matchingKeywordCount >= 3) {
+          const densityScore = matchingKeywordCount / minKwLen;
+          combined = Math.max(combined, 0.55 + (densityScore * 0.45));
+        } else if (matchingKeywordCount === 2) {
+          const densityScore = matchingKeywordCount / minKwLen;
+          if (densityScore >= 0.40) {
+            combined = Math.max(combined, 0.50 + (densityScore * 0.40));
+          }
         }
       }
 
@@ -2175,7 +2347,11 @@ class FactVaultApp {
       }
     }
 
-    const threshold = Math.min(this.settings.strictnessThreshold || 0.50, 0.50);
+    // Honor configured strictness slider cleanly (40%–95%) without clamping down to 50%
+    const rawThreshold = Number(this.settings.strictnessThreshold);
+    const threshold = Number.isFinite(rawThreshold)
+      ? Math.min(0.95, Math.max(0.40, rawThreshold))
+      : 0.65;
     const isDup = maxCombinedScore >= threshold;
 
     return {
@@ -2185,35 +2361,90 @@ class FactVaultApp {
       levScore: bestLev,
       keywordScore: bestKeyword,
       closestMatch: bestMatch,
-      details: isDup 
-        ? `Flagged duplicate (Score ${(maxCombinedScore * 100).toFixed(1)}% >= Threshold ${(threshold * 100).toFixed(0)}%)` 
-        : `Unique fact (Highest match score ${(maxCombinedScore * 100).toFixed(1)}%)`
+      details: isDup
+        ? `Flagged duplicate (Score ${(maxCombinedScore * 100).toFixed(1)}% >= Threshold ${(threshold * 100).toFixed(0)}%)`
+        : `Unique fact (Highest match score ${(maxCombinedScore * 100).toFixed(1)}% < Threshold ${(threshold * 100).toFixed(0)}%)`
     };
   }
 
+  // ==========================================================================
+  // Real Analytics (Uniqueness % & Consecutive Days Streak)
+  // ==========================================================================
+
+  isDuplicateStatus(status) {
+    const s = String(status || "").toLowerCase();
+    return s.includes("duplicate") || s === "archived";
+  }
+
+  computeDailyStreak(activeFacts) {
+    const dayNumbers = new Set();
+    for (const f of activeFacts) {
+      if (!f || !f.date) continue;
+      const d = new Date(f.date);
+      if (Number.isNaN(d.getTime())) continue;
+      const dayKey = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 86400000);
+      dayNumbers.add(dayKey);
+    }
+    if (dayNumbers.size === 0) return { current: 0, longest: 0 };
+
+    const sortedDesc = Array.from(dayNumbers).sort((a, b) => b - a);
+    let current = 1;
+    for (let i = 1; i < sortedDesc.length; i++) {
+      if (sortedDesc[i - 1] - sortedDesc[i] === 1) {
+        current++;
+      } else {
+        break;
+      }
+    }
+
+    let longest = 1;
+    let run = 1;
+    for (let i = 1; i < sortedDesc.length; i++) {
+      if (sortedDesc[i - 1] - sortedDesc[i] === 1) {
+        run++;
+        if (run > longest) longest = run;
+      } else {
+        run = 1;
+      }
+    }
+    return { current, longest };
+  }
+
+  getCategoryCounts() {
+    const counts = new Map();
+    for (const f of this.facts) {
+      const cat = String(f.category || "General").trim() || "General";
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => {
+      if (b[1] !== a[1]) return b[1] - a[1];
+      return a[0].localeCompare(b[0]);
+    });
+  }
+
+  // ==========================================================================
   // Event Listeners
+  // ==========================================================================
+
   setupEventListeners() {
-    // Sync button in header
     const syncBtn = document.getElementById("syncBtn");
     if (syncBtn) {
-      syncBtn.addEventListener("click", () => this.syncFactsFromCloud());
+      syncBtn.addEventListener("click", () => this.syncFactsFromCloud(true));
     }
 
     // Tab switching with Admin Security Guard
     document.querySelectorAll(".tab-btn").forEach(btn => {
       btn.addEventListener("click", (e) => {
         const tabTarget = e.currentTarget.dataset.tab;
-        
-        // Security Guard: Prevent navigating to settings if not admin
+
         if (tabTarget === "settings" && !this.isAdmin) {
-          this.showToast("🔒 Admin access required. Please sign in with Google.", "danger");
+          this.showToast("Admin access required. Please sign in with Google.", "danger");
           return;
         }
 
         document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
         document.querySelectorAll(".tab-content").forEach(c => {
           c.classList.remove("active");
-          // If unauthenticated, keep settings hidden
           if (c.id === "settings" && !this.isAdmin) {
             c.style.display = "none";
           }
@@ -2229,59 +2460,243 @@ class FactVaultApp {
     });
 
     // View All button on Dashboard
-    document.getElementById("viewAllFactsBtn").addEventListener("click", () => {
-      document.querySelector('.tab-btn[data-tab="factLog"]').click();
-    });
+    const viewAllBtn = document.getElementById("viewAllFactsBtn");
+    if (viewAllBtn) {
+      viewAllBtn.addEventListener("click", () => {
+        const tab = document.querySelector('.tab-btn[data-tab="factLog"]');
+        if (tab) tab.click();
+      });
+    }
 
-    // Search and Filter inputs
-    document.getElementById("searchInput").addEventListener("input", () => this.renderFactLog());
-    document.getElementById("categoryFilter").addEventListener("change", () => this.renderFactLog());
-    document.getElementById("statusFilter").addEventListener("change", () => this.renderFactLog());
+    // Spotlight Copy button
+    const spotlightCopyBtn = document.getElementById("spotlightCopyBtn");
+    if (spotlightCopyBtn) {
+      spotlightCopyBtn.addEventListener("click", () => {
+        if (this.currentSpotlightFact) {
+          this.copyFactForGoogleTasks(this.currentSpotlightFact.factText);
+        }
+      });
+    }
+
+    // Search and Filter inputs (reset pagination to page 1)
+    const searchInput = document.getElementById("searchInput");
+    if (searchInput) {
+      searchInput.addEventListener("input", () => {
+        this.currentPage = 1;
+        this.renderFactLog();
+      });
+    }
+
+    const catFilter = document.getElementById("categoryFilter");
+    if (catFilter) {
+      catFilter.addEventListener("change", () => {
+        this.currentPage = 1;
+        this.syncCategoryChipSelection();
+        this.renderFactLog();
+      });
+    }
+
+    const statusFilter = document.getElementById("statusFilter");
+    if (statusFilter) {
+      statusFilter.addEventListener("change", () => {
+        this.currentPage = 1;
+        this.renderFactLog();
+      });
+    }
 
     // Settings slider
-    document.getElementById("settingStrictness").addEventListener("input", (e) => {
-      document.getElementById("strictnessVal").textContent = `${e.target.value}%`;
-    });
-    document.getElementById("saveSettingsBtn").addEventListener("click", () => this.saveSettings());
-    document.getElementById("resetDataBtn").addEventListener("click", () => {
-      if (confirm("Reset local storage to reload all 64 historical facts from your Google Keep list?")) {
-        this.facts = DEFAULT_SEED_FACTS;
-        this.saveFacts();
-        this.renderDashboard();
-        this.renderFactLog();
-        alert("Success! 64 historical facts reloaded into Fact Vault.");
-      }
-    });
+    const strictSlider = document.getElementById("settingStrictness");
+    if (strictSlider) {
+      strictSlider.addEventListener("input", (e) => {
+        const label = document.getElementById("strictnessVal");
+        if (label) label.textContent = `${e.target.value}%`;
+      });
+    }
+
+    const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+    if (saveSettingsBtn) {
+      saveSettingsBtn.addEventListener("click", () => this.saveSettings());
+    }
+
+    const resetDataBtn = document.getElementById("resetDataBtn");
+    if (resetDataBtn) {
+      resetDataBtn.addEventListener("click", () => {
+        this.openConfirmModal({
+          title: "🔄 Reload 64 Baseline Facts?",
+          message: "This resets local storage to the 64 historical baseline facts until your next cloud sync. Continue?",
+          confirmText: "Reload Baseline",
+          confirmVariant: "btn-danger",
+          onConfirm: () => {
+            this.facts = [...DEFAULT_SEED_FACTS];
+            this.saveFacts();
+            this.currentPage = 1;
+            this.renderCategoryFilters();
+            this.renderDashboard();
+            this.renderFactLog();
+            this.showToast("64 baseline historical facts reloaded into Fact Vault.", "success");
+          }
+        });
+      });
+    }
 
     // Duplicate Checker Button
-    document.getElementById("runCheckBtn").addEventListener("click", () => this.runDuplicateCheckSandbox());
+    const runCheckBtn = document.getElementById("runCheckBtn");
+    if (runCheckBtn) {
+      runCheckBtn.addEventListener("click", () => this.runDuplicateCheckSandbox());
+    }
 
-    // Manual Fact Addition
-    document.getElementById("addManualFactBtn").addEventListener("click", () => this.promptAddManualFact());
+    // Manual Fact Addition (Dark-Mode Modal Composer)
+    const addManualBtn = document.getElementById("addManualFactBtn");
+    if (addManualBtn) {
+      addManualBtn.addEventListener("click", () => this.openManualFactModal());
+    }
 
     // Dashboard Quick Generate
-    document.getElementById("dashGenerateQuickBtn").addEventListener("click", () => {
-      document.querySelector('.tab-btn[data-tab="generator"]').click();
-      this.runGeminiGenerator();
-    });
+    const dashQuickGen = document.getElementById("dashGenerateQuickBtn");
+    if (dashQuickGen) {
+      dashQuickGen.addEventListener("click", () => {
+        const genTab = document.querySelector('.tab-btn[data-tab="generator"]');
+        if (genTab) genTab.click();
+        this.runGeminiGenerator();
+      });
+    }
 
     // Gemini Generator Tab Button
-    document.getElementById("genFactBtn").addEventListener("click", () => this.runGeminiGenerator());
+    const genFactBtn = document.getElementById("genFactBtn");
+    if (genFactBtn) {
+      genFactBtn.addEventListener("click", () => this.runGeminiGenerator());
+    }
   }
 
-  // Renderers
-  renderDashboard() {
-    document.getElementById("statTotalFacts").textContent = this.facts.length;
-    
-    // Calculate uniqueness
-    const uniqueness = this.facts.length > 0 ? 100 : 100;
-    document.getElementById("statUniquenessRate").textContent = `${uniqueness}%`;
-    document.getElementById("statStreak").textContent = `${this.facts.length} Days`;
+  // ==========================================================================
+  // Dynamic Category Filter Chips & Dropdown
+  // ==========================================================================
 
-    // Calculate Top Category
+  renderCategoryFilters() {
+    const entries = this.getCategoryCounts();
+    const selectEl = document.getElementById("categoryFilter");
+    const chipsBar = document.getElementById("categoryChipsBar");
+    const currentSelection = selectEl ? selectEl.value : "ALL";
+
+    if (selectEl) {
+      selectEl.innerHTML = "";
+      const allOpt = document.createElement("option");
+      allOpt.value = "ALL";
+      allOpt.textContent = `All Categories (${entries.length})`;
+      selectEl.appendChild(allOpt);
+
+      const alphaEntries = [...entries].sort((a, b) => a[0].localeCompare(b[0]));
+      for (const [cat, count] of alphaEntries) {
+        const opt = document.createElement("option");
+        opt.value = cat;
+        opt.textContent = `${cat} (${count})`;
+        selectEl.appendChild(opt);
+      }
+
+      const validSelection = currentSelection === "ALL" || entries.some(([cat]) => cat === currentSelection);
+      selectEl.value = validSelection ? currentSelection : "ALL";
+    }
+
+    if (chipsBar) {
+      chipsBar.innerHTML = "";
+      const activeCat = selectEl ? selectEl.value : "ALL";
+
+      const makeChip = (label, value, count, isActive) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `category-chip${isActive ? " active" : ""}`;
+        btn.dataset.category = value;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = label;
+        btn.appendChild(nameSpan);
+
+        const countSpan = document.createElement("span");
+        countSpan.className = "chip-count";
+        countSpan.textContent = String(count);
+        btn.appendChild(countSpan);
+
+        btn.addEventListener("click", () => {
+          if (selectEl) selectEl.value = value;
+          this.currentPage = 1;
+          this.syncCategoryChipSelection();
+          this.renderFactLog();
+        });
+        return btn;
+      };
+
+      chipsBar.appendChild(makeChip("All", "ALL", this.facts.length, activeCat === "ALL"));
+
+      const maxInitialChips = 10;
+      const visibleEntries = this.showAllCategoryChips ? entries : entries.slice(0, maxInitialChips);
+      for (const [cat, count] of visibleEntries) {
+        chipsBar.appendChild(makeChip(cat, cat, count, activeCat === cat));
+      }
+
+      // Ensure currently active chip is always visible even when collapsed
+      if (!this.showAllCategoryChips && activeCat !== "ALL" && !visibleEntries.some(([c]) => c === activeCat)) {
+        const found = entries.find(([c]) => c === activeCat);
+        if (found) {
+          chipsBar.appendChild(makeChip(found[0], found[0], found[1], true));
+        }
+      }
+
+      if (entries.length > maxInitialChips) {
+        const toggleBtn = document.createElement("button");
+        toggleBtn.type = "button";
+        toggleBtn.className = "category-chip chip-toggle";
+        toggleBtn.textContent = this.showAllCategoryChips
+          ? "Show Fewer Categories"
+          : `+${entries.length - maxInitialChips} More Categories`;
+        toggleBtn.addEventListener("click", () => {
+          this.showAllCategoryChips = !this.showAllCategoryChips;
+          this.renderCategoryFilters();
+        });
+        chipsBar.appendChild(toggleBtn);
+      }
+    }
+  }
+
+  syncCategoryChipSelection() {
+    const selectEl = document.getElementById("categoryFilter");
+    const activeCat = selectEl ? selectEl.value : "ALL";
+    const chips = document.querySelectorAll("#categoryChipsBar .category-chip[data-category]");
+    chips.forEach(chip => {
+      chip.classList.toggle("active", chip.dataset.category === activeCat);
+    });
+  }
+
+  // ==========================================================================
+  // Dashboard, Today's Fact Spotlight & Paginated Fact Log Renderers
+  // ==========================================================================
+
+  formatDateLabel(rawDate) {
+    if (!rawDate) return "Unknown date";
+    const d = new Date(rawDate);
+    if (Number.isNaN(d.getTime())) return String(rawDate);
+    return d.toLocaleDateString("en-US", {
+      month: "short", day: "numeric", year: "numeric"
+    });
+  }
+
+  renderDashboard() {
+    const total = this.facts.length;
+    const activeFacts = this.facts.filter(f => !this.isDuplicateStatus(f.status));
+
+    // Real Uniqueness Rate
+    const uniquenessPct = total > 0
+      ? ((activeFacts.length / total) * 100).toFixed(1).replace(/\.0$/, "")
+      : "100";
+
+    // Real Consecutive Daily Posting Streak
+    const streak = this.computeDailyStreak(activeFacts);
+
+    // Top Category across active facts (fallback all facts)
+    const catSource = activeFacts.length > 0 ? activeFacts : this.facts;
     const catCounts = {};
-    this.facts.forEach(f => {
-      catCounts[f.category] = (catCounts[f.category] || 0) + 1;
+    catSource.forEach(f => {
+      const c = f.category || "General";
+      catCounts[c] = (catCounts[c] || 0) + 1;
     });
     let topCat = "General";
     let maxCount = 0;
@@ -2291,16 +2706,37 @@ class FactVaultApp {
         topCat = cat;
       }
     });
-    document.getElementById("statTopCategory").textContent = topCat;
 
-    // Render Recent 3 Facts
+    const totalEl = document.getElementById("statTotalFacts");
+    const uniqEl = document.getElementById("statUniquenessRate");
+    const streakEl = document.getElementById("statStreak");
+    const topCatEl = document.getElementById("statTopCategory");
+
+    if (totalEl) totalEl.textContent = String(total);
+    if (uniqEl) {
+      uniqEl.textContent = `${uniquenessPct}%`;
+      uniqEl.title = `${activeFacts.length} unique active / ${total} total tracked`;
+    }
+    if (streakEl) {
+      streakEl.textContent = `${streak.current} ${streak.current === 1 ? "Day" : "Days"}`;
+      streakEl.title = `Current streak: ${streak.current} days • Best streak: ${streak.longest} days`;
+    }
+    if (topCatEl) {
+      topCatEl.textContent = topCat;
+      topCatEl.title = `${topCat} (${maxCount} facts)`;
+    }
+
+    const sortedActive = [...activeFacts].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
+
+    // Featured "Today's Fact" Hero Spotlight
+    this.renderTodaySpotlight(sortedActive[0] || this.facts[0] || null);
+
+    // Render Recent 3 Facts (following Today's Spotlight when > 3 facts exist)
     const container = document.getElementById("dashboardRecentGrid");
+    if (!container) return;
     container.innerHTML = "";
-    
-    const activeFacts = this.facts.filter(f => f.status !== "Duplicate (Flagged)" && f.status !== "Archived");
-    const recent = [...activeFacts]
-      .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
-      .slice(0, 3);
+
+    const recent = sortedActive.length > 3 ? sortedActive.slice(1, 4) : sortedActive.slice(0, 3);
     if (recent.length === 0) {
       container.innerHTML = `<div class="empty-state"><div class="empty-icon">📭</div><p>No fun facts recorded yet.</p></div>`;
       return;
@@ -2311,87 +2747,234 @@ class FactVaultApp {
     });
   }
 
+  renderTodaySpotlight(fact) {
+    this.currentSpotlightFact = fact;
+    const catEl = document.getElementById("spotlightCategory");
+    const dateEl = document.getElementById("spotlightDate");
+    const textEl = document.getElementById("spotlightFactText");
+    const kwEl = document.getElementById("spotlightKeywords");
+    const srcEl = document.getElementById("spotlightSource");
+
+    if (!fact) {
+      if (catEl) catEl.textContent = "General";
+      if (dateEl) dateEl.textContent = "--";
+      if (textEl) textEl.textContent = "No fun facts logged yet. Generate one with Gemini!";
+      if (kwEl) kwEl.innerHTML = "";
+      if (srcEl) srcEl.textContent = "Ready for Google Tasks sync";
+      return;
+    }
+
+    if (catEl) catEl.textContent = fact.category || "General";
+    if (dateEl) dateEl.textContent = `📅 ${this.formatDateLabel(fact.date)}`;
+    if (textEl) textEl.textContent = fact.factText || "";
+    if (srcEl) srcEl.textContent = `Source: ${fact.source || "Gemini"} • Google Tasks Ready`;
+
+    if (kwEl) {
+      kwEl.innerHTML = "";
+      const kws = Array.isArray(fact.keywords) ? fact.keywords.slice(0, 6) : [];
+      kws.forEach(k => {
+        const tag = document.createElement("span");
+        tag.className = "tag";
+        tag.textContent = `#${k}`;
+        kwEl.appendChild(tag);
+      });
+    }
+  }
+
   renderFactLog() {
     const container = document.getElementById("fullFactGrid");
+    const countEl = document.getElementById("factLogCount");
+    const paginationEl = document.getElementById("factLogPagination");
+    if (!container) return;
+
     container.innerHTML = "";
 
-    const query = document.getElementById("searchInput").value.toLowerCase();
-    const catFilter = document.getElementById("categoryFilter").value;
-    const statusFilter = document.getElementById("statusFilter").value;
+    const query = (document.getElementById("searchInput")?.value || "").toLowerCase().trim();
+    const catFilter = document.getElementById("categoryFilter")?.value || "ALL";
+    const statusFilter = document.getElementById("statusFilter")?.value || "ALL";
 
     const sortedFacts = [...this.facts].sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0));
     const filtered = sortedFacts.filter(fact => {
-      const matchQuery = !query || 
-        fact.factText.toLowerCase().includes(query) || 
-        fact.category.toLowerCase().includes(query) ||
-        (fact.keywords && fact.keywords.some(k => k.toLowerCase().includes(query)));
+      const fText = String(fact.factText || "").toLowerCase();
+      const fCat = String(fact.category || "General").toLowerCase();
+      const matchQuery = !query ||
+        fText.includes(query) ||
+        fCat.includes(query) ||
+        (Array.isArray(fact.keywords) && fact.keywords.some(k => String(k).toLowerCase().includes(query)));
 
-      const matchCat = catFilter === "ALL" || fact.category === catFilter;
+      const matchCat = catFilter === "ALL" || (fact.category || "General") === catFilter;
       const matchStatus = statusFilter === "ALL" || fact.status === statusFilter;
 
       return matchQuery && matchCat && matchStatus;
     });
 
+    if (countEl) {
+      countEl.textContent = `${filtered.length} ${filtered.length === 1 ? "fact" : "facts"}`;
+    }
+
     if (filtered.length === 0) {
       container.innerHTML = `<div class="empty-state" style="grid-column: 1 / -1;"><div class="empty-icon">🔍</div><p>No matching fun facts found.</p></div>`;
+      if (paginationEl) paginationEl.innerHTML = "";
       return;
     }
 
-    filtered.forEach(fact => {
-      container.appendChild(this.createFactCardElement(fact));
+    // Paginate cleanly at 24 cards per page
+    const totalPages = Math.max(1, Math.ceil(filtered.length / this.pageSize));
+    if (this.currentPage > totalPages) this.currentPage = totalPages;
+    if (this.currentPage < 1) this.currentPage = 1;
+
+    const startIdx = (this.currentPage - 1) * this.pageSize;
+    const endIdx = Math.min(startIdx + this.pageSize, filtered.length);
+    const pageItems = filtered.slice(startIdx, endIdx);
+
+    const frag = document.createDocumentFragment();
+    pageItems.forEach(fact => {
+      frag.appendChild(this.createFactCardElement(fact));
     });
+    container.appendChild(frag);
+
+    this.renderPagination(paginationEl, filtered.length, startIdx + 1, endIdx, totalPages);
+  }
+
+  renderPagination(container, totalItems, startNum, endNum, totalPages) {
+    if (!container) return;
+    container.innerHTML = "";
+
+    const summary = document.createElement("div");
+    summary.className = "pagination-summary";
+    summary.textContent = `Showing ${startNum}–${endNum} of ${totalItems} facts • Page ${this.currentPage} of ${totalPages}`;
+    container.appendChild(summary);
+
+    if (totalPages <= 1) return;
+
+    const controls = document.createElement("div");
+    controls.className = "pagination-controls";
+
+    const goToPage = (targetPage) => {
+      this.currentPage = targetPage;
+      this.renderFactLog();
+      const factLogSec = document.getElementById("factLog");
+      if (factLogSec) {
+        factLogSec.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    };
+
+    const prevBtn = document.createElement("button");
+    prevBtn.type = "button";
+    prevBtn.className = "page-btn";
+    prevBtn.textContent = "← Prev";
+    prevBtn.disabled = this.currentPage <= 1;
+    prevBtn.addEventListener("click", () => goToPage(this.currentPage - 1));
+    controls.appendChild(prevBtn);
+
+    // Build compact page list with ellipses
+    const pages = new Set([1, totalPages, this.currentPage]);
+    for (let offset = -1; offset <= 1; offset++) {
+      const p = this.currentPage + offset;
+      if (p > 1 && p < totalPages) pages.add(p);
+    }
+    const sortedPages = Array.from(pages).sort((a, b) => a - b);
+
+    let lastPage = 0;
+    for (const p of sortedPages) {
+      if (lastPage && p - lastPage > 1) {
+        const ell = document.createElement("span");
+        ell.className = "page-ellipsis";
+        ell.textContent = "…";
+        controls.appendChild(ell);
+      }
+      const pBtn = document.createElement("button");
+      pBtn.type = "button";
+      pBtn.className = `page-btn${p === this.currentPage ? " active" : ""}`;
+      pBtn.textContent = String(p);
+      pBtn.setAttribute("aria-label", `Page ${p}`);
+      if (p === this.currentPage) pBtn.setAttribute("aria-current", "page");
+      pBtn.addEventListener("click", () => goToPage(p));
+      controls.appendChild(pBtn);
+      lastPage = p;
+    }
+
+    const nextBtn = document.createElement("button");
+    nextBtn.type = "button";
+    nextBtn.className = "page-btn";
+    nextBtn.textContent = "Next →";
+    nextBtn.disabled = this.currentPage >= totalPages;
+    nextBtn.addEventListener("click", () => goToPage(this.currentPage + 1));
+    controls.appendChild(nextBtn);
+
+    container.appendChild(controls);
   }
 
   createFactCardElement(fact) {
     const card = document.createElement("div");
     card.className = "fact-card";
 
-    const dateFormatted = new Date(fact.date).toLocaleDateString("en-US", {
-      month: "short", day: "numeric", year: "numeric"
-    });
+    const dateFormatted = this.formatDateLabel(fact.date);
+    const safeCategory = this.escapeHtml(fact.category || "General");
+    const safeStatus = this.escapeHtml(fact.status || "Posted");
+    const safeDate = this.escapeHtml(dateFormatted);
+    const safeSource = this.escapeHtml(fact.source || "Gemini");
+    const safeFactText = this.escapeHtml(fact.factText || "");
+    const safeId = this.escapeHtml(String(fact.id || "").replace("FACT-", ""));
+    const isDup = this.isDuplicateStatus(fact.status);
 
-    const keywordsHtml = (fact.keywords || [])
-      .map(k => `<span class="tag">#${k}</span>`)
+    const keywordsArr = Array.isArray(fact.keywords) ? fact.keywords : [];
+    const keywordsHtml = keywordsArr
+      .slice(0, 8)
+      .map(k => `<span class="tag">#${this.escapeHtml(k)}</span>`)
       .join("");
 
-    const repeatCountVal = fact.repeatCount ? (typeof fact.repeatCount === "number" ? fact.repeatCount : parseInt(String(fact.repeatCount).replace(/[^\d]/g, ""))) : 0;
-    const repeatBadgeHtml = repeatCountVal > 1 
-      ? `<span class="badge" style="background: rgba(244, 63, 94, 0.15); color: #f43f5e; border: 1px solid rgba(244, 63, 94, 0.3); font-weight: bold;">🔁 ${repeatCountVal}x Repeated</span>`
+    const repeatCountVal = fact.repeatCount
+      ? (typeof fact.repeatCount === "number" ? fact.repeatCount : parseInt(String(fact.repeatCount).replace(/[^\d]/g, ""), 10))
+      : 0;
+    const repeatBadgeHtml = Number.isFinite(repeatCountVal) && repeatCountVal > 1
+      ? `<span class="badge badge-status-dup">🔁 ${repeatCountVal}x Repeated</span>`
       : "";
 
     card.innerHTML = `
       <div class="fact-meta">
-        <span class="badge badge-cat">${fact.category || "General"}</span>
-        <span class="badge badge-status">${fact.status || "Posted"}</span>
+        <span class="badge badge-cat">${safeCategory}</span>
+        <span class="badge ${isDup ? "badge-status-dup" : "badge-status"}">${safeStatus}</span>
         ${repeatBadgeHtml}
       </div>
-      <div class="fact-date">📅 ${dateFormatted} • ${fact.source || "Gemini"}</div>
-      <div class="fact-text">"${fact.factText}"</div>
+      <div class="fact-date">📅 ${safeDate} • ${safeSource}</div>
+      <div class="fact-text">"${safeFactText}"</div>
       <div class="fact-keywords">${keywordsHtml}</div>
       <div class="fact-card-footer">
-        <span style="font-size: 0.75rem; color: var(--text-muted);">ID: ${fact.id.replace("FACT-", "")}</span>
-        <button class="btn btn-secondary btn-sm copy-btn">📋 Copy for Keep/Social</button>
+        <span style="font-size: 0.75rem; color: var(--text-muted);">ID: ${safeId}</span>
+        <button type="button" class="btn btn-secondary btn-sm copy-btn">📋 Copy for Google Tasks</button>
       </div>
     `;
 
     card.querySelector(".copy-btn").addEventListener("click", () => {
-      let text = fact.factText.trim();
-      if (!text.toLowerCase().includes("#funfact")) {
-        text += " #funfact";
-      }
-      const copyText = `${text}`;
-      navigator.clipboard.writeText(copyText);
-      alert("Fact copied to clipboard in Google Keep 'FunFacts' list format!");
+      this.copyFactForGoogleTasks(fact.factText || "");
     });
 
     return card;
   }
 
-  // Sandbox duplicate checker
+  async copyFactForGoogleTasks(rawText) {
+    let text = String(rawText || "").trim();
+    if (!text) return;
+    if (!text.toLowerCase().includes("#funfact")) {
+      text += " #funfact";
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      this.showToast("Fact copied to clipboard for Google Tasks & social!", "success");
+    } catch (_) {
+      this.showToast("Clipboard unavailable in this browser context.", "warning");
+    }
+  }
+
+  // ==========================================================================
+  // Sandbox Duplicate Checker
+  // ==========================================================================
+
   runDuplicateCheckSandbox() {
     const input = document.getElementById("checkerInput").value.trim();
     if (!input) {
-      alert("Please enter fact text to analyze.");
+      this.showToast("Please enter fact text to analyze.", "warning");
       return;
     }
 
@@ -2422,16 +3005,20 @@ class FactVaultApp {
     document.getElementById("chkExact").textContent = report.exactMatch ? "MATCH FOUND" : "Clean";
     document.getElementById("chkLev").textContent = `${Math.round(report.levScore * 100)}%`;
     document.getElementById("chkKeyword").textContent = `${Math.round(report.keywordScore * 100)}%`;
-    document.getElementById("chkMatchId").textContent = report.closestMatch ? `${report.closestMatch.id} ("${report.closestMatch.factText.substring(0, 30)}...")` : "None";
+    document.getElementById("chkMatchId").textContent = report.closestMatch
+      ? `${report.closestMatch.id} ("${String(report.closestMatch.factText || "").substring(0, 30)}...")`
+      : "None";
   }
 
-  // Gemini Fact Generator
+  // ==========================================================================
+  // Gemini AI Fact Generator
+  // ==========================================================================
+
   async runGeminiGenerator() {
     const card = document.getElementById("genResultCard");
     card.style.display = "block";
     document.getElementById("genFactText").textContent = "⚡ Contacting Gemini AI & running duplicate verification...";
 
-    // Live Gemini Call
     let candidate = null;
     if (this.settings.apiKey) {
       try {
@@ -2450,32 +3037,39 @@ class FactVaultApp {
           "Cryptography & Code Breaking", "Sports World Records & Oddities", "Mathematics & Number Theory"
         ];
         const randomTopic = topicAreas[Math.floor(Math.random() * topicAreas.length)];
-        const recentSample = this.facts.slice(-20).map(f => `- ${f.factText}`).join("\n");
-        const prompt = `Generate 1 daily fun fact for social media and Google Keep.
+        const recentSample = this.facts.slice(-30).map(f => `- ${f.factText}`).join("\n");
+        const prompt = `Generate 1 daily fun fact for social media and Google Tasks.
 CONSTRAINTS:
 1. Must be UNDER 180 CHARACTERS total.
 2. Simple, easy, fun tone with 1-2 emojis.
 3. Must end with #funfact
 4. TOPIC DIRECTION: Focus specifically on: ${randomTopic}
 5. Do NOT generate anything similar to previously used facts:\n${recentSample}
-Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.split(' ')[0]}", "keywords": ["k1","k2"]}`;
-        
-        const modelsToTry = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-flash-lite-latest"];
+Return raw JSON format: {"factText": "... #funfact", "category": "${randomTopic.split(" ")[0]}", "keywords": ["k1","k2"]}`;
+
+        const modelsToTry = [
+          "gemini-2.5-flash",
+          "gemini-2.5-pro",
+          "gemini-2.5-flash-lite",
+          "gemini-flash-lite-latest"
+        ];
         for (const modelName of modelsToTry) {
           try {
-            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${this.settings.apiKey}`, {
+            const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(this.settings.apiKey)}`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
             });
             if (res.ok) {
               const data = await res.json();
-              const rawText = data.candidates[0].content.parts[0].text.replace(/```json/g, "").replace(/```/g, "").trim();
+              const parts = data?.candidates?.[0]?.content?.parts || [];
+              const textPart = parts.find(p => p && typeof p.text === "string" && !p.thought) || parts[parts.length - 1];
+              const rawText = (textPart?.text || "").replace(/```json/gi, "").replace(/```/g, "").trim();
               const parsed = JSON.parse(rawText);
               candidate = {
                 factText: parsed.factText,
-                category: parsed.category || randomTopic.split(' ')[0],
-                keywords: parsed.keywords || this.extractKeywords(parsed.factText)
+                category: parsed.category || randomTopic.split(" ")[0],
+                keywords: Array.isArray(parsed.keywords) ? parsed.keywords : this.extractKeywords(parsed.factText)
               };
               if (candidate && candidate.factText) break;
             }
@@ -2489,79 +3083,249 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
     }
 
     if (!candidate) {
-      // Local fallback generator for offline testing adhering to < 180 chars, emojis, & #funfact
       const sampleTopics = [
-        { factText: "🦦 Sea otters hold hands while sleeping so they don't drift apart in the ocean current! 🌊 #funfact", category: "Animals", keywords: ["otters", "hands", "sleeping", "ocean"] },
-        { factText: "👑 Cleopatra lived closer in time to the Moon landing than to the building of the Great Pyramids! 🌙 #funfact", category: "History", keywords: ["cleopatra", "moon", "landing", "pyramids"] },
-        { factText: "🪐 A single day on Venus is actually longer than an entire year on Venus! 🚀 #funfact", category: "Space", keywords: ["venus", "day", "year", "rotation"] }
+        { factText: "🌋 The deepest known underwater volcano eruption happened nearly 4,000 feet below the Pacific Ocean at West Mata! 🌊 #funfact", category: "Volcanology", keywords: ["volcano", "underwater", "pacific", "eruption"] },
+        { factText: "🧬 Tardigrades can survive the vacuum of outer space by drying into a glass-like protective state called a tun! 🚀 #funfact", category: "Biology", keywords: ["tardigrades", "space", "vacuum", "tun"] },
+        { factText: "🏛️ Ancient Roman concrete actually gets stronger over centuries when exposed to seawater thanks to volcanic ash crystals! 🌊 #funfact", category: "History", keywords: ["roman", "concrete", "seawater", "volcanic"] }
       ];
       candidate = sampleTopics[Math.floor(Math.random() * sampleTopics.length)];
     }
 
     const dupCheck = this.checkDuplicate(candidate.factText);
 
-    document.getElementById("genCat").textContent = candidate.category;
+    document.getElementById("genCat").textContent = candidate.category || "General";
     document.getElementById("genFactText").textContent = `"${candidate.factText}"`;
-    document.getElementById("genKeywords").innerHTML = (candidate.keywords || []).map(k => `<span class="tag">#${k}</span>`).join("");
-    document.getElementById("genExplanation").textContent = dupCheck.isDuplicate ? `⚠️ Flagged by duplicate engine (${dupCheck.details})` : `✅ Uniqueness score verified (Highest match: ${Math.round(dupCheck.score * 100)}%)`;
+    document.getElementById("genKeywords").innerHTML = (candidate.keywords || [])
+      .map(k => `<span class="tag">#${this.escapeHtml(k)}</span>`)
+      .join("");
+    document.getElementById("genExplanation").textContent = dupCheck.isDuplicate
+      ? `⚠️ Flagged by duplicate engine (${dupCheck.details})`
+      : `✅ Uniqueness score verified (Highest match: ${Math.round(dupCheck.score * 100)}%)`;
 
     const badge = document.getElementById("genUniquenessBadge");
     if (dupCheck.isDuplicate) {
-      badge.className = "badge badge-status";
-      badge.style.background = "rgba(239, 68, 68, 0.2)";
-      badge.style.color = "#ef4444";
+      badge.className = "badge badge-status-dup";
       badge.textContent = "Duplicate Detected";
     } else {
       badge.className = "badge badge-status";
-      badge.style.background = "rgba(16, 185, 129, 0.2)";
-      badge.style.color = "#10b981";
       badge.textContent = "Verified Unique";
     }
 
-    // Save button event
-    document.getElementById("genSaveBtn").onclick = () => {
-      this.addFact({
+    document.getElementById("genSaveBtn").onclick = async () => {
+      await this.addFact({
         factText: candidate.factText,
         category: candidate.category,
         keywords: candidate.keywords,
         similarityScore: dupCheck.score,
-        status: "Posted",
+        status: dupCheck.isDuplicate ? "Duplicate (Flagged)" : "Posted",
         source: "Gemini Sandbox"
       });
-      alert("Fact saved to Fact Vault!");
       card.style.display = "none";
     };
 
     document.getElementById("genCopyBtn").onclick = () => {
-      const copyText = `📌 DAILY FUN FACT\nCategory: #${candidate.category}\n\n"${candidate.factText}"\n\n#DailyFact #Trivia #${candidate.category}`;
-      navigator.clipboard.writeText(copyText);
-      alert("Copied to clipboard!");
+      this.copyFactForGoogleTasks(candidate.factText);
     };
   }
 
-  promptAddManualFact() {
-    const text = prompt("Enter the fun fact text:");
-    if (!text) return;
-    const category = prompt("Enter category (Science, History, Space, Animals, Tech, Nature):", "General") || "General";
-    
-    const dupCheck = this.checkDuplicate(text);
-    if (dupCheck.isDuplicate) {
-      if (!confirm(`Warning: Fact flagged as potential duplicate!\nDetails: ${dupCheck.details}\nDo you still want to save it anyway?`)) {
-        return;
-      }
-    }
+  // ==========================================================================
+  // Dark-Mode Modal System (Replaces alert / confirm / prompt)
+  // ==========================================================================
 
-    this.addFact({
-      factText: text,
-      category: category,
-      keywords: this.extractKeywords(text),
-      similarityScore: dupCheck.score,
-      status: "Used",
-      source: "Manual Entry"
+  setupModalListeners() {
+    const backdrop = document.getElementById("appModalBackdrop");
+    const closeBtn = document.getElementById("appModalCloseBtn");
+    if (closeBtn) {
+      closeBtn.addEventListener("click", () => this.closeModal());
+    }
+    if (backdrop) {
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) this.closeModal();
+      });
+    }
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && backdrop && !backdrop.classList.contains("hidden")) {
+        this.closeModal();
+      }
     });
   }
 
-  addFact(factObj) {
+  openModal({ title, bodyEl, footerButtons = [] }) {
+    const backdrop = document.getElementById("appModalBackdrop");
+    const titleEl = document.getElementById("appModalTitle");
+    const bodyContainer = document.getElementById("appModalBody");
+    const footerContainer = document.getElementById("appModalFooter");
+    if (!backdrop || !titleEl || !bodyContainer || !footerContainer) return;
+
+    titleEl.textContent = title;
+    bodyContainer.innerHTML = "";
+    if (typeof bodyEl === "string") {
+      const p = document.createElement("p");
+      p.textContent = bodyEl;
+      bodyContainer.appendChild(p);
+    } else if (bodyEl instanceof Node) {
+      bodyContainer.appendChild(bodyEl);
+    }
+
+    footerContainer.innerHTML = "";
+    footerButtons.forEach(cfg => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `btn btn-sm ${cfg.className || "btn-secondary"}`;
+      btn.textContent = cfg.label;
+      btn.addEventListener("click", () => {
+        if (cfg.onClick) cfg.onClick(btn);
+      });
+      footerContainer.appendChild(btn);
+    });
+
+    backdrop.classList.remove("hidden");
+  }
+
+  closeModal() {
+    const backdrop = document.getElementById("appModalBackdrop");
+    if (backdrop) backdrop.classList.add("hidden");
+  }
+
+  openConfirmModal({ title, message, confirmText = "Confirm", confirmVariant = "btn-primary", onConfirm }) {
+    this.openModal({
+      title,
+      bodyEl: message,
+      footerButtons: [
+        { label: "Cancel", className: "btn-secondary", onClick: () => this.closeModal() },
+        {
+          label: confirmText,
+          className: confirmVariant,
+          onClick: () => {
+            this.closeModal();
+            if (onConfirm) onConfirm();
+          }
+        }
+      ]
+    });
+  }
+
+  openManualFactModal() {
+    const wrapper = document.createElement("div");
+
+    const textGroup = document.createElement("div");
+    textGroup.className = "form-group";
+    const textLabel = document.createElement("label");
+    textLabel.className = "form-label";
+    textLabel.htmlFor = "manualFactTextInput";
+    textLabel.textContent = "Fun Fact Text";
+    const textArea = document.createElement("textarea");
+    textArea.id = "manualFactTextInput";
+    textArea.className = "form-textarea";
+    textArea.placeholder = "Enter a novel fun fact (under 180 chars, ends with #funfact)...";
+    textGroup.appendChild(textLabel);
+    textGroup.appendChild(textArea);
+
+    const previewBox = document.createElement("div");
+    previewBox.className = "dup-preview-box";
+    previewBox.textContent = "Live duplicate scan ready — start typing to check archive uniqueness.";
+    textGroup.appendChild(previewBox);
+
+    const catGroup = document.createElement("div");
+    catGroup.className = "form-group";
+    const catLabel = document.createElement("label");
+    catLabel.className = "form-label";
+    catLabel.htmlFor = "manualFactCategoryInput";
+    catLabel.textContent = "Category";
+    const catInput = document.createElement("input");
+    catInput.id = "manualFactCategoryInput";
+    catInput.className = "form-input";
+    catInput.setAttribute("list", "liveCategoryDatalist");
+    catInput.placeholder = "e.g., Science, History, Space, Animals...";
+    catInput.value = "General";
+
+    const dataList = document.createElement("datalist");
+    dataList.id = "liveCategoryDatalist";
+    this.getCategoryCounts().forEach(([cat]) => {
+      const opt = document.createElement("option");
+      opt.value = cat;
+      dataList.appendChild(opt);
+    });
+    catGroup.appendChild(catLabel);
+    catGroup.appendChild(catInput);
+    catGroup.appendChild(dataList);
+
+    wrapper.appendChild(textGroup);
+    wrapper.appendChild(catGroup);
+
+    let lastReport = null;
+    textArea.addEventListener("input", () => {
+      const val = textArea.value.trim();
+      if (!val) {
+        lastReport = null;
+        previewBox.className = "dup-preview-box";
+        previewBox.textContent = "Live duplicate scan ready — start typing to check archive uniqueness.";
+        return;
+      }
+      lastReport = this.checkDuplicate(val);
+      if (lastReport.isDuplicate) {
+        previewBox.className = "dup-preview-box is-dup";
+        previewBox.textContent = `⚠️ Potential duplicate (${Math.round(lastReport.score * 100)}%): ${lastReport.details}`;
+      } else {
+        previewBox.className = "dup-preview-box is-clean";
+        previewBox.textContent = `✅ Unique candidate (${Math.round(lastReport.score * 100)}% highest match)`;
+      }
+    });
+
+    const saveFactAction = async (forceOverride = false) => {
+      const text = textArea.value.trim();
+      const category = catInput.value.trim() || "General";
+      if (!text) {
+        this.showToast("Please enter fun fact text before saving.", "warning");
+        return;
+      }
+      const dupCheck = lastReport || this.checkDuplicate(text);
+      if (dupCheck.isDuplicate && !forceOverride) {
+        this.openConfirmModal({
+          title: "⚠️ Duplicate Fact Detected",
+          message: `${dupCheck.details}. Save it to the Fact Vault anyway?`,
+          confirmText: "Save Anyway",
+          confirmVariant: "btn-danger",
+          onConfirm: () => {
+            this.addFact({
+              factText: text,
+              category,
+              keywords: this.extractKeywords(text),
+              similarityScore: dupCheck.score,
+              status: "Duplicate (Flagged)",
+              force: true,
+              source: "Manual Entry"
+            });
+          }
+        });
+        return;
+      }
+
+      this.closeModal();
+      await this.addFact({
+        factText: text,
+        category,
+        keywords: this.extractKeywords(text),
+        similarityScore: dupCheck.score,
+        status: dupCheck.isDuplicate ? "Duplicate (Flagged)" : "Used",
+        force: forceOverride,
+        source: "Manual Entry"
+      });
+    };
+
+    this.openModal({
+      title: "➕ Add Manual Fun Fact",
+      bodyEl: wrapper,
+      footerButtons: [
+        { label: "Cancel", className: "btn-secondary", onClick: () => this.closeModal() },
+        { label: "💾 Save Fact", className: "btn-primary", onClick: () => saveFactAction(false) }
+      ]
+    });
+
+    window.setTimeout(() => textArea.focus(), 50);
+  }
+
+  async addFact(factObj) {
     const newFact = {
       id: `FACT-${Date.now()}`,
       date: new Date().toISOString(),
@@ -2570,18 +3334,42 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
       keywords: factObj.keywords || this.extractKeywords(factObj.factText),
       similarityScore: factObj.similarityScore || 0,
       status: factObj.status || "Used",
-      keepNoteId: `KEEP-${Date.now()}`,
+      keepNoteId: `TASK-${Date.now()}`,
       source: factObj.source || "Manual Entry"
     };
 
     this.facts.push(newFact);
     this.saveFacts();
+    this.renderCategoryFilters();
     this.renderDashboard();
     this.renderFactLog();
+
+    // If signed in as Admin with an Apps Script URL, also persist to Google Sheet & Google Tasks
+    if (this.isAdmin && this.settings.scriptUrl && (this.adminIdToken || this.adminSecret)) {
+      try {
+        const res = await this.postToAppsScript({
+          action: "addFact",
+          factText: newFact.factText,
+          category: newFact.category,
+          keywords: newFact.keywords,
+          status: newFact.status,
+          force: Boolean(factObj.force),
+          source: newFact.source
+        });
+        if (res && res.success) {
+          this.showToast("Fact saved to Fact Vault & synced to Google Tasks!", "success");
+          return;
+        }
+      } catch (err) {
+        console.warn("Cloud addFact sync notice:", err);
+      }
+    }
+
+    this.showToast("Fact saved to local Fact Vault!", "success");
   }
 
   // ==========================================================================
-  // Admin Authentication & Google Sign-In Manager
+  // Admin Authentication & Verified Google Identity Services Manager
   // ==========================================================================
 
   checkAdminSession() {
@@ -2589,7 +3377,21 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
     if (saved) {
       try {
         const session = JSON.parse(saved);
-        if (session && session.email && this.isAuthorizedAdminEmail(session.email)) {
+        const hasCredential = Boolean(
+          (session.idToken && typeof session.idToken === "string") ||
+          (session.adminSecret && typeof session.adminSecret === "string")
+        );
+        const notExpired = Number(session.expiresAt) > Date.now();
+        if (
+          session &&
+          session.verified === true &&
+          session.email &&
+          this.isAuthorizedAdminEmail(session.email) &&
+          hasCredential &&
+          notExpired
+        ) {
+          this.adminIdToken = session.idToken || null;
+          this.adminSecret = session.adminSecret || null;
           this.applyAdminState(session, false);
           return;
         }
@@ -2601,18 +3403,30 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
   }
 
   isAuthorizedAdminEmail(email) {
-    if (!email) return false;
-    const cleanEmail = String(email).trim().toLowerCase();
-    const customAdmin = localStorage.getItem("factvault_admin_email");
-    if (customAdmin && customAdmin.trim().toLowerCase() === cleanEmail) {
-      return true;
-    }
+    if (!email || typeof email !== "string") return false;
+    const cleanEmail = email.trim().toLowerCase();
+    // STRICT allowlist ONLY — never trust mutable localStorage values!
     return this.allowedAdminEmails.some(a => a.toLowerCase() === cleanEmail);
   }
 
   applyAdminState(userData, showToast = true) {
+    if (!userData || userData.verified !== true || !this.isAuthorizedAdminEmail(userData.email)) {
+      this.clearAdminSession(false);
+      return;
+    }
+
     this.isAdmin = true;
-    this.adminUser = userData;
+    this.adminUser = {
+      email: userData.email,
+      name: userData.name || "Brian Cox",
+      picture: this.isSafeHttpsUrl(userData.picture) ? userData.picture : null,
+      verified: true,
+      authMethod: userData.authMethod || "google_gis",
+      authTime: userData.authTime || Date.now(),
+      expiresAt: userData.expiresAt || (Date.now() + 3600 * 1000)
+    };
+    this.adminIdToken = userData.idToken || this.adminIdToken || null;
+    this.adminSecret = userData.adminSecret || this.adminSecret || null;
 
     // Show settings tab button
     const settingsBtn = document.getElementById("adminSettingsTabBtn");
@@ -2621,7 +3435,7 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
       settingsBtn.style.display = "inline-flex";
     }
 
-    // Unhide settings section
+    // Unhide settings section container (remains inactive until clicked)
     const settingsSec = document.getElementById("settings");
     if (settingsSec) {
       settingsSec.classList.remove("hidden");
@@ -2642,13 +3456,13 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
 
     const adminNameEl = document.getElementById("adminName");
     if (adminNameEl) {
-      adminNameEl.textContent = userData.name || "Brian Cox";
+      adminNameEl.textContent = this.adminUser.name;
     }
 
     const avatarImg = document.getElementById("adminAvatarImg");
     const avatarInit = document.getElementById("adminAvatarInit");
-    if (userData.picture && avatarImg) {
-      avatarImg.src = userData.picture;
+    if (this.adminUser.picture && avatarImg) {
+      avatarImg.src = this.adminUser.picture;
       avatarImg.classList.remove("hidden");
       avatarImg.style.display = "block";
       if (avatarInit) {
@@ -2657,26 +3471,30 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
       }
     } else {
       if (avatarImg) {
+        avatarImg.removeAttribute("src");
         avatarImg.classList.add("hidden");
         avatarImg.style.display = "none";
       }
       if (avatarInit) {
-        avatarInit.textContent = (userData.name || "B").charAt(0).toUpperCase();
+        avatarInit.textContent = (this.adminUser.name || "B").charAt(0).toUpperCase();
         avatarInit.classList.remove("hidden");
         avatarInit.style.display = "flex";
       }
     }
 
-    // Persist to session storage
-    sessionStorage.setItem("factvault_admin_session", JSON.stringify(userData));
+    // Persist ONLY to sessionStorage (never localStorage)
+    sessionStorage.setItem("factvault_admin_session", JSON.stringify({
+      ...this.adminUser,
+      idToken: this.adminIdToken,
+      adminSecret: this.adminSecret
+    }));
 
     if (showToast) {
-      this.showToast(`👋 Welcome back, ${userData.name || "Brian"}! Admin settings unlocked.`, "success");
+      this.showToast(`Welcome back, ${this.adminUser.name}! Verified admin settings unlocked.`, "success");
     }
   }
 
   clearAdminSession(showToast = true) {
-    // If currently viewing settings, redirect to dashboard first
     const settingsSec = document.getElementById("settings");
     const activeTab = document.querySelector(".tab-btn.active");
     if ((activeTab && activeTab.dataset.tab === "settings") || (settingsSec && settingsSec.classList.contains("active"))) {
@@ -2686,9 +3504,16 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
 
     this.isAdmin = false;
     this.adminUser = null;
+    this.adminIdToken = null;
+    this.adminSecret = null;
     sessionStorage.removeItem("factvault_admin_session");
 
-    // Hide settings tab button
+    if (window.google && window.google.accounts && window.google.accounts.id) {
+      try {
+        window.google.accounts.id.disableAutoSelect();
+      } catch (_) {}
+    }
+
     const settingsBtn = document.getElementById("adminSettingsTabBtn");
     if (settingsBtn) {
       settingsBtn.classList.add("hidden");
@@ -2696,14 +3521,12 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
       settingsBtn.classList.remove("active");
     }
 
-    // Hide settings section
     if (settingsSec) {
       settingsSec.classList.add("hidden");
       settingsSec.style.display = "none";
       settingsSec.classList.remove("active");
     }
 
-    // Toggle header controls
     const loginBtn = document.getElementById("adminLoginBtn");
     if (loginBtn) {
       loginBtn.classList.remove("hidden");
@@ -2717,68 +3540,249 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
     }
 
     if (showToast) {
-      this.showToast("🔒 Admin signed out. Settings locked.", "danger");
+      this.showToast("Admin signed out. Settings locked.", "danger");
     }
   }
 
-  // Direct Google Sign-In Action
-  async signInWithGoogle() {
-    // If custom Google client ID is configured and GIS is available, trigger prompt
-    const customClientId = localStorage.getItem("factvault_google_client_id");
-    if (customClientId && window.google && window.google.accounts && window.google.accounts.id) {
+  // Opens real Google Identity Services / Server-Verified Admin Auth modal (ZERO bypass!)
+  signInWithGoogle() {
+    const wrapper = document.createElement("div");
+
+    const intro = document.createElement("p");
+    intro.style.marginBottom = "12px";
+    intro.textContent = "Sign in with your verified Google administrator account to unlock Settings & Cloud Automation.";
+    wrapper.appendChild(intro);
+
+    const gisMount = document.createElement("div");
+    gisMount.id = "gisButtonMount";
+    gisMount.className = "gis-mount";
+    wrapper.appendChild(gisMount);
+
+    const clientId = (this.settings.googleClientId || "").trim();
+    if (clientId && window.google && window.google.accounts && window.google.accounts.id) {
       try {
-        window.google.accounts.id.prompt();
-      } catch (e) {}
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: (res) => this.handleGoogleCredentialResponse(res)
+        });
+        window.google.accounts.id.renderButton(gisMount, {
+          theme: "filled_black",
+          size: "large",
+          shape: "pill",
+          text: "signin_with",
+          width: 280
+        });
+      } catch (e) {
+        const msg = document.createElement("p");
+        msg.textContent = "Could not render Google Sign-In button. Verify your OAuth Client ID below.";
+        gisMount.appendChild(msg);
+      }
+    } else {
+      const setupGroup = document.createElement("div");
+      setupGroup.className = "form-group";
+      const lbl = document.createElement("label");
+      lbl.className = "form-label";
+      lbl.htmlFor = "modalGoogleClientIdInput";
+      lbl.textContent = "Google OAuth 2.0 Web Client ID";
+      const inp = document.createElement("input");
+      inp.id = "modalGoogleClientIdInput";
+      inp.className = "form-input";
+      inp.placeholder = "xxxx.apps.googleusercontent.com";
+      inp.value = clientId;
+      const hint = document.createElement("small");
+      hint.style.color = "var(--text-muted)";
+      hint.style.fontSize = "0.78rem";
+      hint.textContent = "Configure your Google Cloud Web OAuth Client ID to launch verified Google Sign-In.";
+
+      const loadGisBtn = document.createElement("button");
+      loadGisBtn.type = "button";
+      loadGisBtn.className = "btn btn-primary btn-sm";
+      loadGisBtn.style.marginTop = "10px";
+      loadGisBtn.textContent = "Load Google Sign-In Button";
+      loadGisBtn.addEventListener("click", () => {
+        const entered = inp.value.trim();
+        if (!entered || !entered.endsWith(".apps.googleusercontent.com")) {
+          this.showToast("Enter a valid Google OAuth Client ID (.apps.googleusercontent.com).", "warning");
+          return;
+        }
+        this.settings.googleClientId = entered;
+        localStorage.setItem("factvault_settings", JSON.stringify(this.settings));
+        localStorage.setItem("factvault_google_client_id", entered);
+        this.initGoogleIdentityServices();
+        this.closeModal();
+        this.signInWithGoogle();
+      });
+
+      setupGroup.appendChild(lbl);
+      setupGroup.appendChild(inp);
+      setupGroup.appendChild(hint);
+      setupGroup.appendChild(document.createElement("br"));
+      setupGroup.appendChild(loadGisBtn);
+      wrapper.appendChild(setupGroup);
     }
 
-    // Authenticate as authorized administrator Brian Cox (briandivacox@gmail.com)
-    this.applyAdminState({
-      email: "briandivacox@gmail.com",
-      name: "Brian Cox",
-      picture: null,
-      authTime: Date.now()
-    }, true);
+    // Secondary fail-closed fallback: Apps Script ADMIN_API_SECRET verified live by backend
+    const divider = document.createElement("div");
+    divider.className = "modal-divider";
+    divider.textContent = "Or verify with Apps Script Admin Secret";
+    wrapper.appendChild(divider);
+
+    const secretGroup = document.createElement("div");
+    secretGroup.className = "form-group";
+    const secretLabel = document.createElement("label");
+    secretLabel.className = "form-label";
+    secretLabel.htmlFor = "modalAdminSecretInput";
+    secretLabel.textContent = "Backend ADMIN_API_SECRET";
+    const secretInput = document.createElement("input");
+    secretInput.id = "modalAdminSecretInput";
+    secretInput.type = "password";
+    secretInput.className = "form-input";
+    secretInput.placeholder = "Enter server ADMIN_API_SECRET...";
+    secretInput.autocomplete = "off";
+    secretGroup.appendChild(secretLabel);
+    secretGroup.appendChild(secretInput);
+    wrapper.appendChild(secretGroup);
+
+    const verifySecretAction = async (btn) => {
+      const secretVal = secretInput.value.trim();
+      if (!secretVal) {
+        this.showToast("Enter your ADMIN_API_SECRET to verify.", "warning");
+        return;
+      }
+      if (btn) btn.disabled = true;
+      await this.verifyAdminWithSecret(secretVal);
+      if (btn) btn.disabled = false;
+    };
+
+    secretInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") verifySecretAction();
+    });
+
+    this.openModal({
+      title: "🔐 Verified Admin Sign-In",
+      bodyEl: wrapper,
+      footerButtons: [
+        { label: "Cancel", className: "btn-secondary", onClick: () => this.closeModal() },
+        { label: "Verify Secret", className: "btn-primary", onClick: (btn) => verifySecretAction(btn) }
+      ]
+    });
   }
 
-  handleGoogleCredentialResponse(response) {
-    if (!response || !response.credential) {
+  async verifyAdminWithSecret(secret) {
+    if (!this.settings.scriptUrl) {
+      this.showToast("Apps Script URL is not configured.", "danger");
+      return false;
+    }
+    try {
+      const res = await this.postToAppsScript({
+        action: "verifyAdmin",
+        adminSecret: secret
+      });
+      if (res && res.success && res.verified === true && this.isAuthorizedAdminEmail(res.email)) {
+        this.closeModal();
+        this.applyAdminState({
+          email: res.email,
+          name: "Brian Cox",
+          picture: null,
+          verified: true,
+          authMethod: "admin_secret",
+          adminSecret: secret,
+          authTime: Date.now(),
+          expiresAt: Date.now() + 2 * 60 * 60 * 1000
+        }, true);
+        return true;
+      }
+      this.showToast(`Access denied: ${(res && res.error) || "Invalid admin secret."}`, "danger");
+      return false;
+    } catch (err) {
+      this.showToast("Could not verify admin secret against backend (fail-closed).", "danger");
+      return false;
+    }
+  }
+
+  decodeJwtPayload(token) {
+    if (typeof token !== "string") return null;
+    const parts = token.split(".");
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return null;
+    const base64Url = parts[1];
+    const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
+    const jsonPayload = decodeURIComponent(
+      atob(padded)
+        .split("")
+        .map(c => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
+        .join("")
+    );
+    return JSON.parse(jsonPayload);
+  }
+
+  async handleGoogleCredentialResponse(response) {
+    if (!response || !response.credential || typeof response.credential !== "string") {
       this.showToast("No credential received from Google.", "danger");
       return;
     }
 
     try {
-      // Decode JWT token payload
-      const base64Url = response.credential.split(".")[1];
-      const base64 = base64Url.replace(/-/g, "+").replace(/_/g, "/");
-      const jsonPayload = decodeURIComponent(
-        atob(base64)
-          .split("")
-          .map(c => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
-          .join("")
-      );
-      const payload = JSON.parse(jsonPayload);
-      const email = payload.email;
-      const name = payload.name || payload.given_name || "Brian Cox";
-      const picture = payload.picture || null;
-
-      if (!this.isAuthorizedAdminEmail(email)) {
-        this.showToast(
-          `⛔ Access denied: "${email}" is not an authorized administrator. Only briandivacox@gmail.com has access.`,
-          "danger"
-        );
+      const token = response.credential.trim();
+      const payload = this.decodeJwtPayload(token);
+      if (!payload || typeof payload !== "object") {
+        this.showToast("Invalid Google ID token format.", "danger");
         return;
       }
 
+      // 1. Pre-check required claims strictly before network verification
+      const email = String(payload.email || "").trim().toLowerCase();
+      const emailVerified = payload.email_verified === true;
+      const expMs = Number(payload.exp || 0) * 1000;
+      const validIssuer = payload.iss === "https://accounts.google.com" || payload.iss === "accounts.google.com";
+      const expectedAud = (this.settings.googleClientId || "").trim();
+      const audMatches = !expectedAud || payload.aud === expectedAud;
+
+      if (!emailVerified) {
+        this.showToast("Access denied: Google account email is not verified.", "danger");
+        return;
+      }
+      if (!this.isAuthorizedAdminEmail(email)) {
+        this.showToast(`Access denied: "${email || "unknown"}" is not an authorized administrator.`, "danger");
+        return;
+      }
+      if (!validIssuer || !audMatches || expMs <= Date.now()) {
+        this.showToast("Access denied: Google credential is expired or has invalid issuer/audience.", "danger");
+        return;
+      }
+
+      // 2. Cryptographic signature & claim verification via Google's tokeninfo endpoint (fail-closed)
+      const verifyRes = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(token)}`);
+      if (!verifyRes.ok) {
+        this.showToast("Google token verification rejected by Google Auth servers.", "danger");
+        return;
+      }
+      const verifiedInfo = await verifyRes.json();
+      const verifiedEmail = String(verifiedInfo.email || "").trim().toLowerCase();
+      const verifiedFlag = verifiedInfo.email_verified === true || String(verifiedInfo.email_verified).toLowerCase() === "true";
+      const verifiedExpMs = Number(verifiedInfo.exp || 0) * 1000;
+      const verifiedAudOk = !expectedAud || String(verifiedInfo.aud || "").trim() === expectedAud;
+
+      if (!verifiedFlag || !this.isAuthorizedAdminEmail(verifiedEmail) || verifiedExpMs <= Date.now() || !verifiedAudOk) {
+        this.showToast("Access denied: verified token claims failed administrator policy.", "danger");
+        return;
+      }
+
+      this.closeModal();
       this.applyAdminState({
-        email: email,
-        name: name,
-        picture: picture,
-        authTime: Date.now()
+        email: verifiedEmail,
+        name: verifiedInfo.name || payload.name || payload.given_name || "Brian Cox",
+        picture: verifiedInfo.picture || payload.picture || null,
+        verified: true,
+        authMethod: "google_gis",
+        idToken: token,
+        authTime: Date.now(),
+        expiresAt: verifiedExpMs
       }, true);
 
     } catch (err) {
-      console.error("Google Auth Decode Error:", err);
-      this.showToast("Failed to verify Google credential.", "danger");
+      console.error("Google Auth Verification Error:", err);
+      this.showToast("Failed to verify Google credential (fail-closed).", "danger");
     }
   }
 
@@ -2787,11 +3791,11 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
       this.handleGoogleCredentialResponse(response);
     };
 
-    const customClientId = localStorage.getItem("factvault_google_client_id");
-    if (customClientId && window.google && window.google.accounts && window.google.accounts.id) {
+    const clientId = (this.settings.googleClientId || "").trim();
+    if (clientId && window.google && window.google.accounts && window.google.accounts.id) {
       try {
         window.google.accounts.id.initialize({
-          client_id: customClientId,
+          client_id: clientId,
           callback: (res) => this.handleGoogleCredentialResponse(res)
         });
       } catch (e) {
@@ -2801,18 +3805,20 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
   }
 
   setupAdminEventListeners() {
-    // Direct Google Sign-In button in header
     const loginBtn = document.getElementById("adminLoginBtn");
     if (loginBtn) {
       loginBtn.addEventListener("click", () => this.signInWithGoogle());
     }
 
-    // Sign out button
     const logoutBtn = document.getElementById("adminLogoutBtn");
     if (logoutBtn) {
       logoutBtn.addEventListener("click", () => this.clearAdminSession(true));
     }
   }
+
+  // ==========================================================================
+  // XSS-Safe Toast Notifications (textContent only — zero innerHTML)
+  // ==========================================================================
 
   showToast(message, type = "info") {
     const container = document.getElementById("toastContainer");
@@ -2820,13 +3826,19 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
 
     const toast = document.createElement("div");
     toast.className = `toast toast-${type}`;
-    
+
     let icon = "ℹ️";
     if (type === "success") icon = "✅";
     if (type === "danger") icon = "🔒";
     if (type === "warning") icon = "⚠️";
 
-    toast.innerHTML = `<span>${icon}</span> <span>${message}</span>`;
+    const iconSpan = document.createElement("span");
+    iconSpan.textContent = icon;
+    const msgSpan = document.createElement("span");
+    msgSpan.textContent = String(message || "");
+
+    toast.appendChild(iconSpan);
+    toast.appendChild(msgSpan);
     container.appendChild(toast);
 
     setTimeout(() => {
@@ -2835,12 +3847,12 @@ Return JSON format: {"factText": "... #funfact", "category": "${randomTopic.spli
       setTimeout(() => {
         if (toast.parentNode) toast.parentNode.removeChild(toast);
       }, 250);
-    }, 3500);
+    }, 3600);
   }
 
   switchTab(tabId) {
     if (tabId === "settings" && !this.isAdmin) {
-      this.showToast("🔒 Admin access required. Please sign in with Google.", "danger");
+      this.showToast("Admin access required. Please sign in with Google.", "danger");
       return;
     }
     const btn = document.querySelector(`.tab-btn[data-tab="${tabId}"]`);

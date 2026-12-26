@@ -4,12 +4,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>FactVault AI | Daily Fun Fact & Duplicate Prevention Tracker</title>
-  <meta name="description" content="AI-powered Daily Fun Fact Tracker with Gemini integration, Duplicate Prevention Engine, and Google Keep syncing.">
+  <meta name="description" content="AI-powered Daily Fun Fact Tracker with Gemini integration, Duplicate Prevention Engine, and Google Tasks syncing.">
   <!-- Modern Google Font -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <!-- Google Authentication Services (GIS) -->
+  <!-- Google Identity Services (GIS) -->
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧠</text></svg>">
   <link rel="stylesheet" href="styles.css">
@@ -23,8 +23,11 @@
       <div class="logo-area">
         <div class="logo-icon">🧠</div>
         <div class="logo-text">
-          <h1>FactVault AI</h1>
-          <p>Daily Fun Fact Tracker & Duplicate Prevention System</p>
+          <div class="logo-title-row">
+            <h1>FactVault AI</h1>
+            <span class="version-chip" id="appVersionChip">v6.0.0</span>
+          </div>
+          <p>Daily Fun Fact Tracker &amp; Duplicate Prevention System</p>
         </div>
       </div>
       <div class="header-actions">
@@ -34,9 +37,9 @@
         </div>
         <button class="btn btn-secondary btn-sm" id="syncBtn">🔄 Sync API</button>
         
-        <!-- Direct Google Sign-In Admin Button -->
-        <button class="btn btn-admin-auth btn-sm" id="adminLoginBtn" title="Sign In with Google">
-          <svg class="google-icon" viewBox="0 0 24 24" width="18" height="18">
+        <!-- Verified Google Sign-In Admin Button -->
+        <button class="btn btn-admin-auth btn-sm" id="adminLoginBtn" title="Admin Sign In with Google">
+          <svg class="google-icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
             <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.66-5.17 3.66-9.17z"/>
             <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.1-6.72-4.93H1.24v3.15C3.26 21.36 7.33 24 12 24z"/>
             <path fill="#FBBC05" d="M5.28 14.27c-.25-.72-.38-1.49-.38-2.27s.13-1.55.38-2.27V6.58H1.24C.45 8.15 0 9.99 0 12s.45 3.85 1.24 5.42l4.04-3.15z"/>
@@ -57,32 +60,32 @@
       </div>
     </header>
 
-    <!-- Navigation Tabs -->
-    <nav class="nav-tabs">
+    <!-- Navigation Tabs (Unclipped Pill-Wrapped) -->
+    <nav class="nav-tabs" aria-label="Primary Navigation">
       <button class="tab-btn active" data-tab="dashboard">📊 Dashboard</button>
-      <button class="tab-btn" data-tab="factLog">📜 Fact Log & History</button>
+      <button class="tab-btn" data-tab="factLog">📜 Fact Log</button>
       <button class="tab-btn" data-tab="dupChecker">🔍 Duplicate Checker</button>
       <button class="tab-btn" data-tab="generator">⚡ Gemini Generator</button>
-      <button class="tab-btn admin-only hidden" id="adminSettingsTabBtn" data-tab="settings" style="display: none;">⚙️ Settings & Automation <span class="nav-admin-tag">ADMIN</span></button>
+      <button class="tab-btn admin-only hidden" id="adminSettingsTabBtn" data-tab="settings" style="display: none;">⚙️ Settings <span class="nav-admin-tag">ADMIN</span></button>
     </nav>
 
     <!-- TAB 1: DASHBOARD -->
     <main id="dashboard" class="tab-content active">
       
-      <!-- Stats Grid -->
+      <!-- Stats Grid (Compact 2x2 on Mobile, 4-Col on Desktop) -->
       <div class="stats-grid">
         <div class="glass-card stat-card">
           <div class="stat-icon" style="background: rgba(99, 102, 241, 0.15); color: #6366f1;">📌</div>
           <div class="stat-info">
             <div class="stat-value" id="statTotalFacts">0</div>
-            <div class="stat-label">Total Facts Tracked</div>
+            <div class="stat-label">Facts Tracked</div>
           </div>
         </div>
 
         <div class="glass-card stat-card">
           <div class="stat-icon" style="background: rgba(16, 185, 129, 0.15); color: #10b981;">🛡️</div>
           <div class="stat-info">
-            <div class="stat-value" id="statUniquenessRate">100%</div>
+            <div class="stat-value" id="statUniquenessRate">0%</div>
             <div class="stat-label">Uniqueness Rate</div>
           </div>
         </div>
@@ -91,27 +94,47 @@
           <div class="stat-icon" style="background: rgba(245, 158, 11, 0.15); color: #f59e0b;">🔥</div>
           <div class="stat-info">
             <div class="stat-value" id="statStreak">0 Days</div>
-            <div class="stat-label">Daily Posting Streak</div>
+            <div class="stat-label">Posting Streak</div>
           </div>
         </div>
 
         <div class="glass-card stat-card">
           <div class="stat-icon" style="background: rgba(6, 182, 212, 0.15); color: #06b6d4;">🎯</div>
           <div class="stat-info">
-            <div class="stat-value" id="statTopCategory">Science</div>
+            <div class="stat-value stat-value-cat" id="statTopCategory">General</div>
             <div class="stat-label">Top Category</div>
           </div>
         </div>
       </div>
 
-      <!-- Quick Action Banner -->
-      <div class="glass-card" style="margin-bottom: 28px; background: linear-gradient(135deg, rgba(99, 102, 241, 0.15), rgba(6, 182, 212, 0.15)); border-color: rgba(99, 102, 241, 0.3);">
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px;">
-          <div>
-            <h3 style="font-size: 1.1rem; margin-bottom: 4px;">⏰ Next Fact Scheduled for Midnight</h3>
-            <p style="color: var(--text-muted); font-size: 0.9rem;">Automated trigger generates a novel fact, checks past history, and creates a Google Keep note.</p>
+      <!-- Featured "Today's Fact" Hero Spotlight -->
+      <section class="glass-card spotlight-card" id="todayFactSpotlight" aria-label="Today's Featured Fun Fact">
+        <div class="spotlight-header">
+          <div class="spotlight-badges">
+            <span class="badge badge-spotlight">✨ Today's Fact</span>
+            <span class="badge badge-cat" id="spotlightCategory">General</span>
           </div>
-          <button class="btn btn-primary" id="dashGenerateQuickBtn">⚡ Generate Now with Gemini</button>
+          <span class="spotlight-date" id="spotlightDate">--</span>
+        </div>
+        <blockquote class="spotlight-text" id="spotlightFactText">Loading today's featured fun fact...</blockquote>
+        <div class="fact-keywords spotlight-keywords" id="spotlightKeywords"></div>
+        <div class="spotlight-footer">
+          <div class="spotlight-source" id="spotlightSource">Synced with Google Tasks</div>
+          <div class="spotlight-actions">
+            <button class="btn btn-secondary btn-sm" id="spotlightCopyBtn">📋 Copy for Google Tasks</button>
+            <button class="btn btn-primary btn-sm" id="dashGenerateQuickBtn">⚡ Generate Now</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Midnight Automation Status Banner -->
+      <div class="glass-card automation-banner">
+        <div class="automation-banner-inner">
+          <div>
+            <h3>⏰ Next Fact Scheduled for Midnight</h3>
+            <p>Automated trigger generates a novel fact, checks past history, and syncs a new item to Google Tasks.</p>
+          </div>
+          <button class="btn btn-secondary btn-sm" id="viewAllFactsBtn">📜 Browse Full Vault</button>
         </div>
       </div>
 
@@ -119,7 +142,7 @@
       <div class="glass-card">
         <div class="section-header">
           <h2 class="section-title">🕒 Recent Fun Facts Logged</h2>
-          <button class="btn btn-secondary btn-sm" id="viewAllFactsBtn">View All</button>
+          <span class="section-subtitle" id="recentFeedMeta">Newest active entries</span>
         </div>
         <div id="dashboardRecentGrid" class="fact-grid">
           <!-- Populated by JavaScript -->
@@ -131,8 +154,11 @@
     <!-- TAB 2: FACT LOG & HISTORY -->
     <section id="factLog" class="tab-content">
       <div class="glass-card">
-        <div class="section-header">
-          <h2 class="section-title">📜 Fact History Database</h2>
+        <div class="section-header section-header-wrap">
+          <div class="section-title-group">
+            <h2 class="section-title">📜 Fact History Database</h2>
+            <span class="count-pill" id="factLogCount">0 facts</span>
+          </div>
           <button class="btn btn-primary btn-sm" id="addManualFactBtn">+ Add Manual Fact</button>
         </div>
 
@@ -142,28 +168,30 @@
             <span class="search-icon">🔍</span>
             <input type="text" id="searchInput" placeholder="Search facts by keyword, topic, text...">
           </div>
-          <select id="categoryFilter" class="select-filter">
+          <select id="categoryFilter" class="select-filter" aria-label="Filter by category">
             <option value="ALL">All Categories</option>
-            <option value="Science">Science</option>
-            <option value="History">History</option>
-            <option value="Space">Space</option>
-            <option value="Animals">Animals</option>
-            <option value="Nature">Nature</option>
-            <option value="Pop Culture">Pop Culture</option>
-            <option value="Tech">Tech</option>
-            <option value="General">General</option>
           </select>
-          <select id="statusFilter" class="select-filter">
+          <select id="statusFilter" class="select-filter" aria-label="Filter by status">
             <option value="ALL">All Statuses</option>
+            <option value="Posted">Posted to Google Tasks</option>
             <option value="Used">Used</option>
             <option value="Queued">Queued</option>
-            <option value="Posted">Posted to Keep</option>
             <option value="Duplicate (Flagged)">Duplicates / Repeats</option>
           </select>
         </div>
 
-        <!-- Fact Cards Container -->
+        <!-- Dynamic Category Filter Chips -->
+        <div class="category-chips-wrap" id="categoryChipsBar" role="group" aria-label="Quick category filter chips">
+          <!-- Dynamically populated from live categories -->
+        </div>
+
+        <!-- Fact Cards Container (Paginated: 24/page) -->
         <div id="fullFactGrid" class="fact-grid">
+          <!-- Populated by JavaScript -->
+        </div>
+
+        <!-- Pagination Controls -->
+        <div id="factLogPagination" class="pagination-bar" aria-label="Fact Log Pagination">
           <!-- Populated by JavaScript -->
         </div>
 
@@ -174,7 +202,7 @@
     <section id="dupChecker" class="tab-content">
       <div class="glass-card">
         <div class="section-header">
-          <h2 class="section-title">🔍 Duplicate & Similarity Analyzer</h2>
+          <h2 class="section-title">🔍 Duplicate &amp; Similarity Analyzer</h2>
         </div>
         <p style="color: var(--text-muted); margin-bottom: 24px; font-size: 0.95rem;">
           Test any proposed fun fact candidate against all recorded history using Levenshtein edit distance, keyword overlap algorithms, and exact string matching.
@@ -232,7 +260,7 @@
 
         <div style="display: flex; gap: 14px; margin-bottom: 24px; align-items: center; flex-wrap: wrap;">
           <button class="btn btn-primary" id="genFactBtn">✨ Generate Unique Fact</button>
-          <span style="color: var(--text-muted); font-size: 0.85rem;">Injects up to 50 recent facts as negative constraint prompt.</span>
+          <span style="color: var(--text-muted); font-size: 0.85rem;">Injects recent facts as negative constraints and formats for Google Tasks.</span>
         </div>
 
         <div id="genResultCard" class="fact-card" style="display: none; background: rgba(30, 41, 59, 0.7);">
@@ -246,7 +274,7 @@
           <div class="fact-keywords" id="genKeywords"></div>
           <p id="genExplanation" style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 16px;"></p>
           <div class="fact-card-footer">
-            <button class="btn btn-secondary btn-sm" id="genCopyBtn">📋 Copy Formatted Note</button>
+            <button class="btn btn-secondary btn-sm" id="genCopyBtn">📋 Copy for Google Tasks</button>
             <button class="btn btn-primary btn-sm" id="genSaveBtn">💾 Save to Fact Vault</button>
           </div>
         </div>
@@ -257,8 +285,8 @@
     <section id="settings" class="tab-content admin-only hidden" style="display: none;">
       <div class="glass-card">
         <div class="section-header">
-          <div style="display: flex; align-items: center; gap: 10px;">
-            <h2 class="section-title">⚙️ Settings & Midnight Automation</h2>
+          <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+            <h2 class="section-title">⚙️ Settings &amp; Midnight Automation</h2>
             <span class="badge" style="background: rgba(99, 102, 241, 0.2); border: 1px solid rgba(99, 102, 241, 0.4); color: #818cf8; font-size: 0.75rem; text-transform: uppercase; font-weight: 700;">Admin Mode</span>
           </div>
         </div>
@@ -266,14 +294,20 @@
         <div style="max-width: 600px;">
           <div class="form-group">
             <label class="form-label" for="settingApiKey">Gemini API Key</label>
-            <input type="password" id="settingApiKey" class="form-input" placeholder="Enter your Gemini API key...">
-            <small style="color: var(--text-muted); font-size: 0.8rem;">Required for Gemini generation. Saved securely in local storage / Apps Script.</small>
+            <input type="password" id="settingApiKey" class="form-input" placeholder="Enter your Gemini API key..." autocomplete="off">
+            <small style="color: var(--text-muted); font-size: 0.8rem;">Required for live Gemini generation. Synced securely to Apps Script when signed in.</small>
           </div>
 
           <div class="form-group">
-            <label class="form-label" for="settingScriptUrl">Google Apps Script Web App URL (Optional Endpoint)</label>
-            <input type="text" id="settingScriptUrl" class="form-input" placeholder="https://script.google.com/macros/s/.../exec">
-            <small style="color: var(--text-muted); font-size: 0.8rem;">Used to sync with your Google Sheet database and trigger Google Keep note creation.</small>
+            <label class="form-label" for="settingScriptUrl">Google Apps Script Web App URL</label>
+            <input type="url" id="settingScriptUrl" class="form-input" placeholder="https://script.google.com/macros/s/.../exec">
+            <small style="color: var(--text-muted); font-size: 0.8rem;">Used to sync with your Google Sheet database and push daily items to Google Tasks.</small>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label" for="settingGoogleClientId">Google OAuth Client ID (GIS Sign-In)</label>
+            <input type="text" id="settingGoogleClientId" class="form-input" placeholder="1234567890-xxxx.apps.googleusercontent.com">
+            <small style="color: var(--text-muted); font-size: 0.8rem;">Optional Web OAuth 2.0 Client ID for Google Identity Services admin authentication.</small>
           </div>
 
           <div class="form-group">
@@ -284,13 +318,25 @@
 
           <div style="margin-top: 24px; display: flex; gap: 12px; flex-wrap: wrap;">
             <button class="btn btn-primary" id="saveSettingsBtn">💾 Save Settings</button>
-            <button class="btn btn-secondary" id="resetDataBtn">🔄 Reload All 64 Historical Facts</button>
+            <button class="btn btn-secondary" id="resetDataBtn">🔄 Reload 64 Baseline Facts</button>
           </div>
         </div>
 
       </div>
     </section>
 
+  </div>
+
+  <!-- Dark-Mode Modal Overlay (Replaces native alert/confirm/prompt & houses Admin Auth / Manual Composer) -->
+  <div id="appModalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="appModalTitle">
+    <div class="modal-dialog glass-card">
+      <div class="modal-header">
+        <h3 class="modal-title" id="appModalTitle">Modal</h3>
+        <button class="modal-close-btn" id="appModalCloseBtn" aria-label="Close modal">✕</button>
+      </div>
+      <div class="modal-body" id="appModalBody"></div>
+      <div class="modal-footer" id="appModalFooter"></div>
+    </div>
   </div>
 
   <!-- Toast Notification Container -->

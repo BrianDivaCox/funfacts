@@ -1,6 +1,6 @@
 /**
  * Daily Fun Fact Automation Script — Node.js / GitHub Actions Edition
- * Version: 4.0.0
+ * Version: 6.0.0
  * 
  * Runs nightly at midnight via GitHub Actions to generate a daily fun fact.
  * Completely eliminates Google Apps Script UrlFetch rate limits!
@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const DEFAULT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbw-Lc7XbpxcslSgdAKCQS0IMZiQWm_nOs1Pk3qtwF34slW86hDTioR74mUzA1mDl7o/exec";
+const DEFAULT_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyJ98UqhbIkbsVjvoLqiqxKNgrWMj5jfHYxv8gWbBnt0JaLClB7iELXfFjK4TsT9ac/exec";
 
 const TOPIC_AREAS = [
   "Deep Ocean Biology & Bioluminescence",
@@ -51,11 +51,126 @@ const TOPIC_AREAS = [
 ];
 
 const MODELS_TO_TRY = [
-  "gemini-3.8-flash",
-  "gemini-3.6-flash",
-  "gemini-3.5-flash-lite",
+  "gemini-2.5-flash",
+  "gemini-2.5-pro",
+  "gemini-2.5-flash-lite",
   "gemini-flash-lite-latest"
 ];
+
+const AI_TELEMETRY_BASE_URL = process.env.AI_TELEMETRY_URL || "https://wos-dashboard-38d4c-default-rtdb.firebaseio.com/bot_status/ai_projects_status/funfact_tracker.json";
+const FIREBASE_AUTH_TOKEN = (process.env.FIREBASE_AUTH_TOKEN || "").trim();
+
+function getPstDateAndReset() {
+  const now = new Date();
+  const datePst = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Los_Angeles",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit"
+  }).format(now);
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    hour12: false,
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  }).formatToParts(now);
+  const map = {};
+  parts.forEach(p => { map[p.type] = parseInt(p.value, 10); });
+  const h = map.hour === 24 ? 0 : (map.hour || 0);
+  const elapsed = h * 3600 + (map.minute || 0) * 60 + (map.second || 0);
+  const timePst = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true
+  }).format(now);
+  return { datePst, resetInSec: Math.max(0, 86400 - elapsed), timePst };
+}
+
+function reportGeminiProjectUsage(modelName, status, is429) {
+  return (async () => {
+    try {
+      // Fail-closed guard: skip telemetry completely unless FIREBASE_AUTH_TOKEN is configured via env
+      if (!FIREBASE_AUTH_TOKEN) {
+        return;
+      }
+      const telemetryUrl = `${AI_TELEMETRY_BASE_URL}?auth=${encodeURIComponent(FIREBASE_AUTH_TOKEN)}`;
+      const { datePst, resetInSec, timePst } = getPstDateAndReset();
+      const short = String(modelName || "gemini")
+        .replace(/^models\//i, "")
+        .replace(/^gemini-/i, "")
+        .replace(/-flash-lite/i, "-lite")
+        .replace(/-preview$/i, "");
+      const dailyLimit = short.includes("lite") ? 500 : (short.includes("pro") ? 100 : 500);
+
+      let existing = null;
+      try {
+        const gRes = await fetch(telemetryUrl, { signal: AbortSignal.timeout(3000) });
+        if (gRes && gRes.ok) {
+          const parsed = await gRes.json();
+          if (parsed && typeof parsed === "object") existing = parsed;
+        }
+      } catch (_) {}
+
+      const isSameDay = existing && existing.date_pst === datePst;
+      const models = isSameDay && Array.isArray(existing.models) ? existing.models.map(m => ({ ...m })) : [];
+      let totalOk = isSameDay ? (Number(existing.total_ok) || 0) : 0;
+      let total429 = isSameDay ? (Number(existing.total_429) || 0) : 0;
+
+      let entry = models.find(m => m.name === modelName || m.short === short);
+      if (!entry) {
+        entry = { name: modelName, short, ok: 0, daily_limit: dailyLimit, err429: 0, first429At: "", status: "STANDBY" };
+        models.push(entry);
+      }
+
+      const okHit = !is429 && Number(status) >= 200 && Number(status) < 300;
+      if (okHit) {
+        totalOk += 1;
+        entry.ok = (Number(entry.ok) || 0) + 1;
+        entry.status = "ONLINE";
+      } else if (is429 || Number(status) === 429) {
+        total429 += 1;
+        entry.err429 = (Number(entry.err429) || 0) + 1;
+        if (!entry.first429At) entry.first429At = timePst;
+        entry.status = "429 QUOTA";
+      } else if (!entry.status) {
+        entry.status = "STANDBY";
+      }
+
+      const dailyCap = 1020;
+      const projStatus = (is429 || Number(status) === 429 || (totalOk >= dailyCap && total429 > 0))
+        ? "429 QUOTA"
+        : (okHit ? "ONLINE" : (totalOk > 0 ? "IDLE" : "STANDBY"));
+
+      const payload = {
+        project_id: "funfact_tracker",
+        display_name: "FunFact Tracker",
+        subtitle: "Daily Fun Fact Automation",
+        key_suffix: process.env.GEMINI_API_KEY ? "configured" : "unset",
+        daily_cap: dailyCap,
+        date_pst: datePst,
+        total_ok: totalOk,
+        total_429: total429,
+        status: projStatus,
+        active_model: modelName,
+        quota_cooldown_sec: (is429 || Number(status) === 429) ? 300 : 0,
+        reset_in_sec: resetInSec,
+        updatedAt: Date.now(),
+        models
+      };
+
+      await fetch(telemetryUrl, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(3000)
+      });
+    } catch (_) {
+      // Fail-safe: never interrupt fun fact automation
+    }
+  })();
+}
 
 // Helper: Normalize text with number normalization
 function normalizeText(text) {
@@ -353,7 +468,7 @@ async function runAutomation() {
       console.log(`  🎯 Retry ${retry}/5 — Selected topic: "${randomTopic}"`);
 
       const systemPrompt = `You are a world-class fun fact and trivia curator.
-Your task is to generate 1 daily fun fact formatted for social media and Google Keep.
+Your task is to generate 1 daily fun fact formatted for social media and Google Tasks.
 
 CRITICAL CONSTRAINTS:
 1. LENGTH: Must be strictly UNDER 180 CHARACTERS total.
@@ -396,6 +511,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
         const resText = await response.text();
 
         if (status === 200) {
+          reportGeminiProjectUsage(modelName, 200, false);
           let resData;
           try {
             resData = JSON.parse(resText);
@@ -450,6 +566,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
             }
           }
         } else {
+          reportGeminiProjectUsage(modelName, status, status === 429);
           let errMsg = resText.substring(0, 200);
           try {
             const errJson = JSON.parse(resText);
@@ -478,6 +595,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
           }
         }
       } catch (err) {
+        reportGeminiProjectUsage(modelName, 0, false);
         const errMsg = err.name === 'AbortError' ? 'Request timed out after 30s' : err.message;
         const detail = `[${modelName} retry ${retry}/3] Fetch error: ${errMsg}`;
         lastErrorDetail = detail;
@@ -496,8 +614,9 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
     throw new Error(`Failed to generate non-duplicate fact. Last detail: ${lastErrorDetail} | All errors: ${attemptErrors.join(" | ")}`);
   }
 
-  // Step 3: Save to Web App (Appends to Google Sheet & syncs Google Tasks/Keep)
+  // Step 3: Save to Web App (Appends to Google Sheet & syncs Google Tasks)
   console.log("💾 Saving unique fact to Google Sheet & Google Tasks via Web App REST POST...");
+  const adminApiSecret = (process.env.ADMIN_API_SECRET || "").trim();
   let savedFactRecord = {
     id: "FACT-" + Date.now(),
     date: new Date().toISOString(),
@@ -509,17 +628,22 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
     source: "GitHub Actions Midnight Automation"
   };
 
+  const savePayload = {
+    action: "addFact",
+    factText: uniqueFact.factText,
+    category: uniqueFact.category,
+    keywords: uniqueFact.keywords,
+    status: "Posted",
+    source: "GitHub Actions Midnight Automation"
+  };
+  if (adminApiSecret) {
+    savePayload.adminSecret = adminApiSecret;
+  }
+
   const saveRes = await fetch(webAppUrl, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      action: "addFact",
-      factText: uniqueFact.factText,
-      category: uniqueFact.category,
-      keywords: uniqueFact.keywords,
-      status: "Posted",
-      source: "GitHub Actions Midnight Automation"
-    })
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(savePayload)
   });
 
   const saveText = await saveRes.text();
