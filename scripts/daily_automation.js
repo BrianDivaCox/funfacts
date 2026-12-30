@@ -1,6 +1,6 @@
 /**
  * Daily Fun Fact Automation Script — Node.js / GitHub Actions Edition
- * Version: 6.0.1
+ * Version: 6.0.2
  * 
  * Runs nightly at midnight via GitHub Actions to generate a daily fun fact.
  * Completely eliminates Google Apps Script UrlFetch rate limits!
@@ -47,13 +47,25 @@ const TOPIC_AREAS = [
   "Aviation & Air Travel History",
   "Cryptography & Code Breaking",
   "Sports World Records & Oddities",
-  "Mathematics & Number Theory"
+  "Mathematics & Number Theory",
+  "Deep Sea Hydrothermal Vents & Extremophiles",
+  "Biomimicry & Nature-Inspired Inventions",
+  "Microbiology & Tardigrades",
+  "Antarctic & Arctic Exploration",
+  "Unusual Bridges, Tunnels & Canals",
+  "Optical Physics & Rare Atmospheric Phenomena",
+  "Ancient Trade Currencies & Minting",
+  "Unusual Island Ecosystems & Endemic Species",
+  "Spacecraft Engineering & Orbital Mechanics",
+  "Forensic Science Milestones",
+  "Volcanic Islands & Undersea Mountains",
+  "Historical Maps & Cartography Quirks"
 ];
 
 const MODELS_TO_TRY = [
-  "gemini-2.5-flash",
-  "gemini-2.5-pro",
-  "gemini-2.5-flash-lite",
+  "gemini-3.5-flash-lite",
+  "gemini-3.1-flash-lite",
+  "gemini-3.8-flash",
   "gemini-flash-lite-latest"
 ];
 
@@ -463,9 +475,9 @@ async function runAutomation() {
     console.log(`🤖 Attempting generation with model: ${modelName}...`);
     const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${apiKey}`;
 
-    for (let retry = 1; retry <= 5; retry++) {
+    for (let retry = 1; retry <= 8; retry++) {
       const randomTopic = TOPIC_AREAS[Math.floor(Math.random() * TOPIC_AREAS.length)];
-      console.log(`  🎯 Retry ${retry}/5 — Selected topic: "${randomTopic}"`);
+      console.log(`  🎯 Retry ${retry}/8 — Selected topic: "${randomTopic}"`);
 
       const systemPrompt = `You are a world-class fun fact and trivia curator.
 Your task is to generate 1 daily fun fact formatted for social media and Google Tasks.
@@ -475,7 +487,8 @@ CRITICAL CONSTRAINTS:
 2. TONE & STYLE: Simple, easy, fun, engaging, and uses 1-2 vibrant emojis.
 3. HASHTAG: Must end with #funfact
 4. TOPIC DIRECTION: Focus specifically on an obscure, lesser-known fact in: ${randomTopic}
-5. DUPLICATE PREVENTION: Do NOT repeat ANY subject, animal, civilization, or fact from this existing list:
+5. AVOID CLICHES: Avoid famous trivia clichés (spiral staircases, murder holes, Roman silk, zero Roman numeral, octopuses, honey, bananas). Pick a genuinely obscure, verifiable fact.
+6. DUPLICATE PREVENTION: Do NOT repeat ANY subject, animal, civilization, or fact from this existing list:
 ${recentFactsSample || "(No previous facts recorded)"}
 
 Provide your response in raw JSON format (no markdown codeblock wrapper) matching this schema:
@@ -491,7 +504,8 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
         generationConfig: {
           temperature: 0.95,
           topP: 0.99,
-          maxOutputTokens: 1024
+          maxOutputTokens: 2048,
+          responseMimeType: "application/json"
         }
       };
 
@@ -575,7 +589,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
             }
           } catch (_) {}
 
-          const detail = `[${modelName} retry ${retry}/3] HTTP ${status}: ${errMsg}`;
+          const detail = `[${modelName} retry ${retry}/8] HTTP ${status}: ${errMsg}`;
           lastErrorDetail = detail;
           attemptErrors.push(detail);
 
@@ -597,7 +611,7 @@ Provide your response in raw JSON format (no markdown codeblock wrapper) matchin
       } catch (err) {
         reportGeminiProjectUsage(modelName, 0, false);
         const errMsg = err.name === 'AbortError' ? 'Request timed out after 30s' : err.message;
-        const detail = `[${modelName} retry ${retry}/3] Fetch error: ${errMsg}`;
+        const detail = `[${modelName} retry ${retry}/8] Fetch error: ${errMsg}`;
         lastErrorDetail = detail;
         attemptErrors.push(detail);
         console.log(`  ❌ ${detail}`);

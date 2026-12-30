@@ -2,6 +2,13 @@
 
 All notable changes to the Fun Fact Tracker project will be documented in this file.
 
+## [v6.0.2] - 2026-12-30
+
+### Automation
+- Upgraded Fun Fact automation from retired Gemini 2.5 models.
+- Enforced JSON output and higher token limit for reliability.
+- Expanded niche topics and retries to stop duplicate failures.
+
 ## [v6.0.1] - 2026-12-26
 
 ### Security
